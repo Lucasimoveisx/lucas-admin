@@ -16,12 +16,27 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
 - **Login** por e-mail e senha (Supabase Auth), sessão, e bloqueio após
   5 erros por 15 minutos (login e código do portal).
 - **Convites:** o Lucas gera um código (vale 7 dias, uso único) na aba
-  **Acessos / Convites** e manda o link — a pessoa cria a própria conta
+  **Gerenciador de acessos** e manda o link — a pessoa cria a própria conta
   com e-mail e senha (mínimo 8 caracteres, letra e número) e o perfil
   nasce com o papel do convite (administração, locador ou inquilino).
   O Lucas **não precisa criar a conta de ninguém** — só a primeira
   conta dele, de responsável. O Portal do Inquilino continua separado:
   entra só com o código do contrato, sem criar conta.
+- **Gerenciador de acessos:** todos os usuários numa só tela — nome,
+  e-mail, papel, ativo/inativo e último acesso — com reenvio de convite,
+  e-mail de redefinição de senha e ativar/desativar. Trocar a senha de
+  outra pessoa diretamente não é possível daqui (exige Edge Function
+  com `service_role`).
+- **Ver como inquilina:** em cada contrato, botão que abre a
+  pré-visualização do Portal como a inquilina vê (só leitura — não
+  paga, não abre chamado, não altera nada) e registra na auditoria.
+- **Anexos de contrato:** na aba **Anexos**, os PDFs dos contratos ficam
+  guardados numa pasta por inquilina, só a administração vê. O PDF é
+  lido no navegador com pdf.js (nada vai para serviço externo) e o
+  sistema preenche imóvel e contrato — com tela de revisão e validações
+  (caução = 3× aluguel, taxa 10% a partir do 2º aluguel, vigência e
+  vencimento) — e nada é salvo sem você confirmar na revisão. A
+  comissão da intermediação é mostrada só para conferência.
 - **Imóveis e contratos:** cadastro, vigência, dia de vencimento, caução.
 - **Taxa de administração:** 10% — só a partir do 2º aluguel recebido
   (configurável por contrato, vale para o painel e para os repasses).
@@ -83,7 +98,14 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
    devolve só os dados daquele contrato (cobranças, Pix e chamados).
    Sem ela, o Portal sempre responde "Código inválido". Pode rodar
    mais de uma vez sem erro.
-5. Confira que as tabelas foram criadas em **Table Editor** e que o
+6. Repita o passo com `supabase/migrations/0005_anexos_contrato.sql` —
+   ela cria o bucket privado `contratos` (Storage) e a tabela
+   `anexos_contrato`, além da coluna `ultimo_acesso` em `profiles`.
+   Sem ela, a aba **Anexos** avisa que a pasta ainda não existe e o
+   upload não funciona — mas a leitura do PDF e a pré-visualização
+   do Portal continuam funcionando. Pode rodar mais de uma vez sem
+   erro.
+7. Confira que as tabelas foram criadas em **Table Editor** e que o
    RLS está ativado (as policies estão nas migrations).
 
 > Alternativa com CLI: `npm i -g supabase`, `supabase link --project-ref
@@ -163,9 +185,16 @@ conta de recebimento do proprietário com a chave Pix dele — e gere
 as cobranças do mês. O código do Portal do Inquilino é gerado
 automaticamente no cadastro do contrato.
 
+> Atalho: na aba **Anexos**, leia o PDF do contrato de locação (ou de
+> administração) e confirme na revisão — o sistema preenche o imóvel
+> e o contrato para você, e guarda o PDF na pasta da inquilina. Depois
+> é só conferir, salvar o imóvel e salvar o contrato. O parcelamento
+> do IPTU (10x de fev a nov) não está escrito no contrato — o sistema
+> preenche R$ 60 e você confirma o parcelamento no imóvel.
+
 ### 9. Convites — cada pessoa cria a própria conta
 
-1. Entre como Lucas e abra a aba **Acessos / Convites**.
+1. Entre como Lucas e abra a aba **Gerenciador de acessos**.
 2. Clique em **Gerar convite**, escolha o papel:
    - **Inquilino(a):** vincule o contrato dela, se já existir.
    - **Proprietário (locador):** vincule o contrato e/ou o imóvel dele.
@@ -224,7 +253,7 @@ Com o geral ou o do contrato desligado, nada é enviado.
 ## O que ainda falta (para deixar 100%)
 
 - [ ] Criar o projeto Supabase do Lucas e rodar as migrations
-      (0001 a 0004).
+      (0001 a 0005).
 - [ ] Criar só a primeira conta (Lucas, responsável) — o resto
       entra por convite (passo 9).
 - [ ] Testar o Portal do Inquilino anônimo com um contrato real:
@@ -239,6 +268,9 @@ Com o geral ou o do contrato desligado, nada é enviado.
       ou abrir o e-mail pelo botão Reenviar — precisa de Edge
       Function com Resend/Gmail para disparar sozinho).
 - [ ] Edge Function de restauração de backup com `service_role`.
+- [ ] Edge Function para trocar a senha de outro usuário
+      diretamente (hoje só por e-mail de redefinição, pelo
+      Gerenciador de acessos).
 - [ ] Mover o bloqueio de login (5 erros / 15 min) para Edge Function,
       lendo a tabela `tentativas_acesso` (hoje o contador é local,
       no navegador — veja `src/lib/bloqueio.ts`).
@@ -250,5 +282,6 @@ Com o geral ou o do contrato desligado, nada é enviado.
 ## Tecnologias
 
 React 19 + Vite + TypeScript, React Router, Supabase (Postgres + Auth
-+ RLS), `qrcode` para o QR Code do Pix. Custo inicial: zero nos
-planos grátis do Supabase e da Vercel.
++ RLS), `qrcode` para o QR Code do Pix e `pdfjs-dist` para ler os PDFs
+dos contratos no navegador. Custo inicial: zero nos planos grátis do
+Supabase e da Vercel.
