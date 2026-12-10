@@ -71,7 +71,13 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
    resgate (`consultar_convite` / `resgatar_convite`). Sem ela, a
    aba de convites mostra "nenhum convite" e o cadastro por código
    não funciona.
-4. Confira que as tabelas foram criadas em **Table Editor** e que o
+4. Repita o passo com `supabase/migrations/0003_tipo_imovel.sql` —
+   ela adiciona os tipos de imóvel (apartamento, kitnet, casa,
+   sobrado, cobertura, comercial, galpão, terreno) e os campos
+   opcionais vagas e quartos. Pode rodar mais de uma vez sem erro.
+   O sistema funciona mesmo antes dela: o cadastro de imóvel salva
+   sem os campos novos e avisa na tela.
+5. Confira que as tabelas foram criadas em **Table Editor** e que o
    RLS está ativado (as policies estão nas migrations).
 
 > Alternativa com CLI: `npm i -g supabase`, `supabase link --project-ref
