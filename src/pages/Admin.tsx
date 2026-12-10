@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import { gerarPixCopiaCola, normalizarChavePix, type TipoChavePix } from '../lib/pix'
 import { qrCodePix, baixarDataUrl } from '../lib/qrcode'
-import { prorataDias, porLeitura, porRateio, valorMensalComProrata, taxaAdministracao } from '../lib/proporcional'
+import { prorataDias, porLeitura, porRateio, valorMensalComProrata, taxaAdministracao, encargosAtraso } from '../lib/proporcional'
 import { exportarBackup, validarBackup, baixarJson, type BackupFile } from '../lib/backup'
 import { registrarAuditoria } from '../lib/auditoria'
+import { formatarReais, formatarData, formatarDataHora, hojeISO, somarDias, somarMeses } from '../lib/formatar'
+import { TIPOS_IMOVEL, rotuloTipoImovel, INDICES_REAJUSTE, GARANTIAS, ROTULO_GARANTIA } from '../lib/imoveis'
 import {
   listarConvites,
   criarConvite,
@@ -14,6 +16,8 @@ import {
   linkEmailConvite,
   statusConvite,
   ROTULO_PAPEL,
+  gerarCodigoConvite,
+  gerarCodigoPortal,
   type Convite,
   type Papel,
 } from '../lib/convites'
@@ -29,21 +33,276 @@ const ROTULO_CURTO: Record<string, string> = {
   'Acessos / Convites': 'Acessos',
 }
 
-function Tabela({ linhas, colunas }: { linhas: Row[]; colunas: string[] }) {
-  if (!linhas.length) return <p className="muted">Nenhum registro.</p>
+// Rótulos em português das colunas das tabelas (nunca o nome técnico do banco).
+const ROTULO_COLUNA: Record<string, string> = {
+  id: '#',
+  titulo: 'Imóvel',
+  tipo: 'Tipo',
+  endereco: 'Endereço',
+  bairro: 'Bairro',
+  cidade: 'Cidade',
+  proprietario_nome: 'Proprietário',
+  aluguel: 'Aluguel',
+  condominio: 'Condomínio',
+  iptu_mensal: 'IPTU mensal',
+  area_privativa: 'Área (m²)',
+  vagas_garagem: 'Vagas',
+  quartos: 'Quartos',
+  matricula: 'Matrícula',
+  status: 'Status',
+  inquilino_nome: 'Inquilino(a)',
+  inquilino_email: 'E-mail',
+  locador_nome: 'Proprietário',
+  inicio: 'Início',
+  fim: 'Fim',
+  dia_vencimento: 'Vencimento (dia)',
+  indice: 'Índice',
+  garantia: 'Garantia',
+  caucao_valor: 'Caução',
+  taxa_admin_pct: 'Taxa (%)',
+  taxa_a_partir_do_aluguel: 'Taxa a partir do',
+  codigo_portal: 'Código do portal',
+  competencia: 'Mês',
+  descricao: 'Descrição',
+  valor: 'Valor',
+  vencimento: 'Vencimento',
+  pago_em: 'Pago em',
+  forma_pagamento: 'Forma de pagamento',
+  beneficiario: 'Beneficiário',
+  tipo_chave_pix: 'Tipo da chave',
+  chave_pix: 'Chave Pix',
+  protocolo: 'Protocolo',
+  prioridade: 'Prioridade',
+  responsavel_lei: 'Responsável (lei)',
+  concessionaria: 'Concessionária',
+  leitura_anterior: 'Leitura anterior',
+  leitura_atual: 'Leitura atual',
+  consumo: 'Consumo',
+  valor_total: 'Valor total',
+  acao: 'Ação',
+  entidade: 'Onde',
+  usuario_nome: 'Quem',
+  detalhe: 'Detalhe',
+  created_at: 'Quando',
+  nome: 'Nome',
+  email: 'E-mail',
+  telefone: 'Telefone',
+  papel: 'Papel',
+  responsavel: 'Responsável',
+  ativo: 'Ativo',
+  bruto: 'Recebido (bruto)',
+  taxa_valor: 'Taxa',
+  liquido: 'Líquido',
+  taxa_pct: 'Taxa (%)',
+  rotulo: 'Conta',
+  banco: 'Banco',
+  agencia: 'Agência',
+  conta: 'Conta',
+  tipo_conta: 'Tipo da conta',
+  titular_nome: 'Titular',
+  padrao: 'Padrão',
+  contrato_id: 'Contrato',
+}
+
+const ROTULO_TIPO_GERAL: Record<string, string> = {
+  apartamento: 'Apartamento',
+  kitnet: 'Kitnet / Studio',
+  casa: 'Casa',
+  sobrado: 'Sobrado',
+  cobertura: 'Cobertura',
+  comercial: 'Comercial / Loja',
+  galpao: 'Galpão',
+  terreno: 'Terreno',
+  condominio: 'Condomínio',
+  iptu: 'IPTU',
+  outros: 'Outros',
+  manutencao: 'Manutenção',
+  financeiro: 'Financeiro',
+  contrato: 'Contrato',
+  documentos: 'Documentos',
+  vistoria: 'Vistoria',
+  vizinhanca: 'Vizinhança',
+  luz: 'Luz',
+  agua: 'Água',
+  gas: 'Gás',
+  internet: 'Internet',
+  telefone: 'Telefone',
+}
+
+const ROTULO_STATUS: Record<string, string> = {
+  vago: 'Vago',
+  alugado: 'Alugado',
+  manutencao: 'Em manutenção',
+  ativo: 'Ativo',
+  encerrado: 'Encerrado',
+  pendente: 'Pendente',
+  pago: 'Pago',
+  cancelado: 'Cancelado',
+  atrasado: 'Atrasado',
+  aberto: 'Aberto',
+  em_analise: 'Em análise',
+  direcionado: 'Direcionado',
+  aguardando_retorno: 'Aguardando retorno',
+  resolvido: 'Resolvido',
+  fechado: 'Fechado',
+  rateada: 'Rateada',
+  paga: 'Paga',
+}
+
+const COLUNAS_VALOR = new Set(['aluguel', 'condominio', 'iptu_mensal', 'valor', 'valor_total', 'bruto', 'taxa_valor', 'liquido', 'caucao_valor'])
+
+/** Texto da célula: R$ em pt-BR, datas em pt-BR, rótulos em português. */
+function formatarCelula(coluna: string, valor: unknown): string {
+  if (valor === null || valor === undefined || valor === '') return '—'
+  if (coluna === 'condominio' && Number(valor) === 0) return '—'
+  if (COLUNAS_VALOR.has(coluna)) return formatarReais(Number(valor))
+  if (coluna === 'area_privativa') return `${Number(valor).toLocaleString('pt-BR')} m²`
+  if (coluna === 'taxa_a_partir_do_aluguel') return `${valor}º aluguel`
+  if (coluna === 'taxa_admin_pct' || coluna === 'taxa_pct') return `${valor}%`
+  if (coluna === 'tipo') return ROTULO_TIPO_GERAL[String(valor)] ?? String(valor)
+  if (coluna === 'garantia') return ROTULO_GARANTIA[String(valor)] ?? String(valor)
+  if (coluna === 'status') return ROTULO_STATUS[String(valor)] ?? String(valor)
+  if (coluna === 'papel') return ROTULO_PAPEL[String(valor) as Papel] ?? String(valor)
+  if (coluna === 'responsavel_lei') return valor === 'locador' ? 'Locador' : valor === 'locatario' ? 'Inquilino(a)' : 'A classificar'
+  if (coluna === 'contrato_id') {
+    const s = String(valor)
+    return s.startsWith('Contrato') ? s : `Contrato ${s}`
+  }
+  if (coluna === 'competencia' && /^\d{4}-\d{2}$/.test(String(valor))) {
+    const [ano, mes] = String(valor).split('-').map(Number)
+    return new Date(ano, mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '')
+  }
+  if (coluna === 'inicio' || coluna === 'fim' || coluna === 'vencimento' || coluna === 'pago_em') return formatarData(valor)
+  if (coluna === 'created_at') return formatarDataHora(valor)
+  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Não'
+  return String(valor)
+}
+
+/** Mensagem de erro em português simples, sem o texto técnico do banco. */
+function textoErro(err: unknown): string {
+  if (err instanceof Error) return err.message
+  if (typeof err === 'object' && err !== null && 'message' in err) return String((err as { message: unknown }).message)
+  return ''
+}
+
+function erroAmigavel(err: unknown, padrao: string): string {
+  const m = textoErro(err)
+  if (/row-level security/i.test(m)) return 'Sem permissão para salvar. Fale com o responsável.'
+  if (/duplicate key|23505/.test(m)) return 'Já existe um registro com esses dados.'
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão. Verifique a internet e tente de novo.'
+  return m || padrao
+}
+
+/** Nome da coluna que o banco recusou por não existir (migration ainda não aplicada). */
+function colunaInexistente(err: unknown): string | null {
+  const m = textoErro(err)
+  const achado = m.match(/Could not find the '(\w+)' column/i) ?? m.match(/column "?(\w+)"? does not exist/i)
+  return achado ? achado[1] : null
+}
+
+function Tabela({ linhas, colunas, vazio, acoes }: { linhas: Row[]; colunas: string[]; vazio?: string; acoes?: (linha: Row) => ReactNode }) {
+  if (!linhas.length) return <p className="muted">{vazio ?? 'Nenhum registro.'}</p>
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr>{colunas.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <thead><tr>{colunas.map((c) => <th key={c}>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</th>)}{acoes && <th>Ações</th>}</tr></thead>
         <tbody>
           {linhas.map((l, i) => (
-            <tr key={i}>{colunas.map((c) => <td key={c}>{String(l[c] ?? '')}</td>)}</tr>
+            <tr key={i}>{colunas.map((c) => <td key={c}>{formatarCelula(c, l[c])}</td>)}{acoes && <td><div className="acao-linha">{acoes(l)}</div></td>}</tr>
           ))}
         </tbody>
       </table>
     </div>
   )
 }
+
+interface NovoImovel {
+  titulo: string
+  tipo: string
+  endereco: string
+  bairro: string
+  cidade: string
+  proprietario_nome: string
+  aluguel: number
+  condominio: number
+  iptu_mensal: number
+  area_privativa: number
+  vagas_garagem: number
+  quartos: number
+  matricula: string
+  observacao: string
+}
+
+const IMOVEL_VAZIO: NovoImovel = {
+  titulo: '', tipo: 'apartamento', endereco: '', bairro: '', cidade: 'Jundiaí',
+  proprietario_nome: '', aluguel: 0, condominio: 0, iptu_mensal: 0,
+  area_privativa: 0, vagas_garagem: 0, quartos: 0, matricula: '', observacao: '',
+}
+
+interface NovoContrato {
+  imovel_id: string
+  inquilino_nome: string
+  inquilino_email: string
+  inquilino_contato: string
+  locador_nome: string
+  inicio: string
+  fim: string
+  dia_vencimento: number
+  aluguel: number
+  indice: string
+  garantia: string
+  caucao_valor: number
+  taxa_admin_pct: number
+  taxa_a_partir_do_aluguel: number
+  lembretes_ativos: boolean
+  observacao: string
+}
+
+const CONTRATO_VAZIO: NovoContrato = {
+  imovel_id: '', inquilino_nome: '', inquilino_email: '', inquilino_contato: '',
+  locador_nome: '', inicio: '', fim: '', dia_vencimento: 12, aluguel: 0,
+  indice: 'ipca', garantia: 'caucao', caucao_valor: 0, taxa_admin_pct: 10,
+  taxa_a_partir_do_aluguel: 2, lembretes_ativos: false, observacao: '',
+}
+
+// Rascunho do contrato: só o que foi digitado e ainda não salvo, guardado
+// neste aparelho para não se perder se a tela fechar. O dado de verdade
+// fica no banco — o rascunho some assim que o contrato é salvo.
+const CHAVE_RASCUNHO_CONTRATO = 'rascunho:contrato'
+
+function lerRascunhoContrato(): NovoContrato {
+  try {
+    const salvo = localStorage.getItem(CHAVE_RASCUNHO_CONTRATO)
+    if (!salvo) return CONTRATO_VAZIO
+    return { ...CONTRATO_VAZIO, ...(JSON.parse(salvo) as Partial<NovoContrato>) }
+  } catch {
+    return CONTRATO_VAZIO
+  }
+}
+
+const TIPOS_CHAMADO = [
+  { valor: 'manutencao', rotulo: 'Manutenção' },
+  { valor: 'financeiro', rotulo: 'Financeiro' },
+  { valor: 'contrato', rotulo: 'Contrato' },
+  { valor: 'documentos', rotulo: 'Documentos' },
+  { valor: 'vistoria', rotulo: 'Vistoria' },
+  { valor: 'vizinhanca', rotulo: 'Vizinhança' },
+] as const
+
+const PRIORIDADES = [
+  { valor: 'baixa', rotulo: 'Baixa' },
+  { valor: 'media', rotulo: 'Média' },
+  { valor: 'alta', rotulo: 'Alta' },
+  { valor: 'urgente', rotulo: 'Urgente' },
+] as const
+
+const STATUS_CHAMADO = [
+  { valor: 'em_analise', rotulo: 'Em análise' },
+  { valor: 'direcionado', rotulo: 'Direcionado ao responsável' },
+  { valor: 'aguardando_retorno', rotulo: 'Aguardando retorno' },
+  { valor: 'resolvido', rotulo: 'Resolvido' },
+  { valor: 'fechado', rotulo: 'Fechado' },
+] as const
 
 export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () => void }) {
   const [aba, setAba] = useState<(typeof ABAS)[number]>('Visão Geral')
@@ -57,11 +316,17 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [convites, setConvites] = useState<Convite[]>([])
   const [auditoria, setAuditoria] = useState<Row[]>([])
   const [config, setConfig] = useState<Row | null>(null)
+  const [contasRecebimento, setContasRecebimento] = useState<Row[]>([])
+  const [repasses, setRepasses] = useState<Row[]>([])
   const [msg, setMsg] = useState('')
+  const [erro, setErro] = useState('')
   const [qr, setQr] = useState('')
+  const [carregandoInicial, setCarregandoInicial] = useState(true)
+
+  function limparMensagens() { setMsg(''); setErro('') }
 
   async function carregar() {
-    const [i, c, co, b, ch, cs, a, au, cfg] = await Promise.all([
+    const [i, c, co, b, ch, cs, a, au, cfg, cr, rp] = await Promise.all([
       supabase.from('imoveis').select('*').order('id'),
       supabase.from('contratos').select('*').order('id'),
       supabase.from('cobrancas').select('*').order('vencimento'),
@@ -71,32 +336,248 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       supabase.from('profiles').select('id,nome,email,telefone,papel,responsavel,ativo'),
       supabase.from('auditoria').select('*').order('id', { ascending: false }).limit(50),
       supabase.from('config_lembretes').select('*').limit(1).single(),
+      supabase.from('contas_recebimento').select('*').order('id'),
+      supabase.from('repasses').select('*').order('competencia', { ascending: false }),
     ])
     setImoveis((i.data ?? []) as Row[]); setContratos((c.data ?? []) as Row[])
     setCobrancas((co.data ?? []) as Row[]); setBoletos((b.data ?? []) as Row[])
     setChamados((ch.data ?? []) as Row[]); setConsumo((cs.data ?? []) as Row[])
     setAcessos((a.data ?? []) as Row[]); setAuditoria((au.data ?? []) as Row[])
     setConfig((cfg.data ?? null) as Row | null)
+    setContasRecebimento((cr.data ?? []) as Row[]); setRepasses((rp.data ?? []) as Row[])
+    // Se alguma lista não carregou, avisa — antes a tela só mostrava zeros.
+    // (A falta de linha em config_lembretes é normal no começo e não conta aqui.)
+    const falhas = [i, c, co, b, ch, cs, a, au, cr, rp].filter((r) => r.error)
+    if (falhas.length) setErro('Não consegui carregar os dados do banco. Verifique a internet e recarregue a página.')
     try {
       setConvites(await listarConvites())
     } catch {
       setConvites([]) // tabela convites ainda não criada (rode a migration 0002)
     }
   }
-  useEffect(() => { carregar() }, [])
 
-  // --- Imóvel / contrato (cadastro mínimo; campos completos no formulário) ---
-  const [imovel, setImovel] = useState({ titulo: '', endereco: '', proprietario_nome: '', aluguel: 0, condominio: 0, iptu_mensal: 0 })
+  useEffect(() => {
+    let ativo = true
+    ;(async () => {
+      await carregar()
+      if (ativo) setCarregandoInicial(false)
+    })()
+    return () => { ativo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // --- Imóvel (qualquer tipo; condomínio opcional) ---
+  const [imovel, setImovel] = useState<NovoImovel>(IMOVEL_VAZIO)
   async function salvarImovel(e: React.FormEvent) {
     e.preventDefault()
-    const { error } = await supabase.from('imoveis').insert({ ...imovel, iptu_parcela_a_confirmar: true, status: 'vago' })
-    if (error) return setMsg(error.message)
-    await registrarAuditoria('criar', 'imoveis', undefined, imovel.titulo)
-    setMsg('Imóvel cadastrado.'); carregar()
+    limparMensagens()
+    const payload: Record<string, unknown> = {
+      titulo: imovel.titulo.trim(),
+      tipo: imovel.tipo,
+      endereco: imovel.endereco.trim(),
+      bairro: imovel.bairro.trim() || null,
+      cidade: imovel.cidade.trim() || 'Jundiaí',
+      proprietario_nome: imovel.proprietario_nome.trim(),
+      aluguel: imovel.aluguel,
+      condominio: imovel.condominio,
+      iptu_mensal: imovel.iptu_mensal,
+      iptu_parcela_a_confirmar: true,
+      area_privativa: imovel.area_privativa > 0 ? imovel.area_privativa : null,
+      vagas_garagem: imovel.vagas_garagem,
+      quartos: imovel.quartos > 0 ? imovel.quartos : null,
+      matricula: imovel.matricula.trim() || null,
+      observacao: imovel.observacao.trim() || null,
+      status: 'vago',
+    }
+    // O banco pode ainda não ter as colunas novas (migration 0003): se ele
+    // recusar uma coluna, tenta de novo sem ela e avisa — nunca trava.
+    const ignorados: string[] = []
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      const { error } = await supabase.from('imoveis').insert(payload)
+      if (!error) {
+        await registrarAuditoria('criar', 'imoveis', undefined, imovel.titulo)
+        setImovel(IMOVEL_VAZIO)
+        setMsg(
+          ignorados.length
+            ? `Imóvel cadastrado. Atenção: os campos ${ignorados.join(', ')} não foram salvos — o banco ainda não tem essas colunas (aplique a migration 0003 no Supabase).`
+            : 'Imóvel cadastrado. Próximo passo: criar o contrato na aba Contratos.',
+        )
+        carregar()
+        return
+      }
+      const coluna = colunaInexistente(error)
+      if (coluna && coluna in payload) {
+        delete payload[coluna]
+        ignorados.push(coluna)
+        continue
+      }
+      setErro(erroAmigavel(error, 'Não consegui cadastrar o imóvel.'))
+      return
+    }
+    setErro('Não consegui cadastrar o imóvel. Tente de novo.')
+  }
+
+  // --- Contrato ---
+  const [novoContrato, setNovoContrato] = useState<NovoContrato>(lerRascunhoContrato)
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try { localStorage.setItem(CHAVE_RASCUNHO_CONTRATO, JSON.stringify(novoContrato)) } catch { /* sem espaço: ignora */ }
+    }, 400)
+    return () => window.clearTimeout(t)
+  }, [novoContrato])
+
+  function limparContrato() {
+    localStorage.removeItem(CHAVE_RASCUNHO_CONTRATO)
+    setNovoContrato(CONTRATO_VAZIO)
+  }
+
+  async function salvarContrato(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    const c = novoContrato
+    if (!c.imovel_id) return setErro('Escolha o imóvel do contrato na lista.')
+    if (!c.inquilino_nome.trim() || !c.locador_nome.trim()) return setErro('Informe o nome da inquilina e do proprietário.')
+    if (!c.inicio || !c.fim) return setErro('Informe o início e o fim do contrato.')
+    if (c.fim <= c.inicio) return setErro('O fim do contrato precisa ser depois do início.')
+    if (!(c.aluguel > 0)) return setErro('O aluguel precisa ser maior que zero.')
+    if (c.dia_vencimento < 1 || c.dia_vencimento > 28) return setErro('O dia do vencimento precisa ser de 1 a 28.')
+    if (c.taxa_admin_pct < 0 || c.taxa_admin_pct > 100) return setErro('A taxa precisa ser de 0 a 100%.')
+    if (c.taxa_a_partir_do_aluguel < 1) return setErro('A taxa precisa começar a partir do 1º aluguel ou depois.')
+    const sobrepoe = contratos.some((ct) => {
+      if (Number(ct.imovel_id) !== Number(c.imovel_id) || ct.status !== 'ativo') return false
+      return c.inicio <= String(ct.fim) && c.fim >= String(ct.inicio)
+    })
+    if (sobrepoe) return setErro('Este imóvel já tem um contrato ativo nesse período. Encerre o contrato atual ou ajuste as datas.')
+    const imovelEscolhido = imoveis.find((i) => Number(i.id) === Number(c.imovel_id))
+    // Código do portal: 6 caracteres; confere se já existe antes de salvar.
+    let codigo = ''
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      const candidato = gerarCodigoPortal()
+      const { data } = await supabase.from('contratos').select('id').eq('codigo_portal', candidato).maybeSingle()
+      if (!data) { codigo = candidato; break }
+    }
+    if (!codigo) return setErro('Não consegui gerar o código do portal. Tente de novo.')
+    const { data: criado, error } = await supabase.from('contratos').insert({
+      imovel_id: Number(c.imovel_id),
+      inquilino_nome: c.inquilino_nome.trim(),
+      inquilino_email: c.inquilino_email.trim() || null,
+      inquilino_contato: c.inquilino_contato.trim() || null,
+      locador_nome: c.locador_nome.trim(),
+      inicio: c.inicio,
+      fim: c.fim,
+      dia_vencimento: c.dia_vencimento,
+      aluguel: c.aluguel,
+      indice: c.indice,
+      garantia: c.garantia,
+      caucao_valor: c.caucao_valor,
+      taxa_admin_pct: c.taxa_admin_pct,
+      taxa_a_partir_do_aluguel: c.taxa_a_partir_do_aluguel,
+      codigo_portal: codigo,
+      lembretes_ativos: c.lembretes_ativos,
+      observacao: c.observacao.trim() || null,
+      status: 'ativo',
+    }).select('id').single()
+    if (error) {
+      if (error.code === '23505' || /duplicate key/i.test(error.message)) {
+        return setErro('O código do portal colidiu com outro contrato. Tente salvar de novo.')
+      }
+      return setErro(erroAmigavel(error, 'Não consegui cadastrar o contrato.'))
+    }
+    // O imóvel passa a alugado.
+    await supabase.from('imoveis').update({ status: 'alugado' }).eq('id', Number(c.imovel_id))
+    await registrarAuditoria('criar', 'contratos', (criado as { id?: number } | null)?.id, `${c.inquilino_nome.trim()} — ${String(imovelEscolhido?.titulo ?? '')} — código ${codigo}`)
+    limparContrato()
+    setMsg(`Contrato cadastrado! Código do Portal da inquilina: ${codigo} — anote e entregue a ela. Próximo passo: gerar a cobrança do mês na aba Financeiro.`)
+    carregar()
+  }
+
+  // Renovação: carrega os dados do contrato anterior no formulário, com o
+  // mesmo prazo, começando no dia seguinte ao fim. Confira datas e valor
+  // (reajuste pelo IPCA) antes de salvar.
+  function prepararRenovacao(c: Row) {
+    limparMensagens()
+    const inicioAntigo = new Date(String(c.inicio) + 'T00:00:00')
+    const fimAntigo = new Date(String(c.fim) + 'T00:00:00')
+    const meses = Math.max(
+      (fimAntigo.getFullYear() - inicioAntigo.getFullYear()) * 12 + (fimAntigo.getMonth() - inicioAntigo.getMonth()),
+      12,
+    )
+    const novoInicio = somarDias(String(c.fim), 1)
+    const novoFim = somarMeses(novoInicio, meses)
+    setNovoContrato({
+      ...CONTRATO_VAZIO,
+      imovel_id: String(c.imovel_id),
+      inquilino_nome: String(c.inquilino_nome ?? ''),
+      inquilino_email: String(c.inquilino_email ?? ''),
+      inquilino_contato: String(c.inquilino_contato ?? ''),
+      locador_nome: String(c.locador_nome ?? ''),
+      inicio: novoInicio,
+      fim: novoFim,
+      dia_vencimento: Number(c.dia_vencimento ?? 12),
+      aluguel: Number(c.aluguel ?? 0),
+      indice: String(c.indice ?? 'ipca'),
+      garantia: String(c.garantia ?? 'caucao'),
+      caucao_valor: Number(c.caucao_valor ?? 0),
+      taxa_admin_pct: Number(c.taxa_admin_pct ?? 10),
+      taxa_a_partir_do_aluguel: Number(c.taxa_a_partir_do_aluguel ?? 2),
+      lembretes_ativos: Boolean(c.lembretes_ativos),
+      observacao: String(c.observacao ?? ''),
+    })
+    setMsg('Dados do contrato anterior carregados para renovação — confira as datas e o valor (reajuste pelo IPCA) antes de salvar.')
+    document.getElementById('form-contrato')?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  // Encerramento (rescisão de 30 dias): o imóvel volta para vago.
+  const [encerrando, setEncerrando] = useState<Row | null>(null)
+  const [dataSaida, setDataSaida] = useState('')
+  function abrirEncerramento(c: Row) {
+    limparMensagens()
+    setEncerrando(c)
+    setDataSaida(somarDias(hojeISO(), 30))
+  }
+  async function confirmarEncerramento() {
+    if (!encerrando) return
+    if (!dataSaida) return setErro('Informe a data de saída do imóvel.')
+    if (dataSaida < hojeISO()) return setErro('A data de saída não pode ser no passado.')
+    const { error } = await supabase.from('contratos').update({ status: 'encerrado', fim: dataSaida }).eq('id', Number(encerrando.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui encerrar o contrato.'))
+    const outrosAtivos = contratos.some((ct) => Number(ct.imovel_id) === Number(encerrando.imovel_id) && ct.status === 'ativo' && Number(ct.id) !== Number(encerrando.id))
+    if (!outrosAtivos) {
+      await supabase.from('imoveis').update({ status: 'vago' }).eq('id', Number(encerrando.imovel_id))
+    }
+    await registrarAuditoria('encerrar', 'contratos', Number(encerrando.id), `${String(encerrando.inquilino_nome)} — saída em ${formatarData(dataSaida)}`)
+    setMsg(`Contrato encerrado. Saída em ${formatarData(dataSaida)} e o imóvel voltou para vago.`)
+    setEncerrando(null)
+    carregar()
+  }
+
+  // Reajuste anual pelo IPCA (o % vem do IBGE — digite o acumulado do período).
+  const [reajusteContratoId, setReajusteContratoId] = useState('')
+  const [reajusteIpca, setReajusteIpca] = useState(0)
+  const contratoReajuste = contratos.find((c) => String(c.id) === reajusteContratoId)
+  const novoAluguelReajuste = contratoReajuste && reajusteIpca > 0
+    ? Number((Number(contratoReajuste.aluguel) * (1 + reajusteIpca / 100)).toFixed(2))
+    : null
+  async function aplicarReajuste(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!contratoReajuste) return setErro('Escolha o contrato para reajustar.')
+    if (!(reajusteIpca > 0)) return setErro('Informe o IPCA acumulado do período (em %).')
+    const antigo = Number(contratoReajuste.aluguel)
+    const novo = Number((antigo * (1 + reajusteIpca / 100)).toFixed(2))
+    if (!confirm(`Reajustar o aluguel de ${formatarReais(antigo)} para ${formatarReais(novo)} (IPCA ${reajusteIpca}%)? As próximas cobranças já saem com o valor novo.`)) return
+    const { error } = await supabase.from('contratos').update({ aluguel: novo }).eq('id', Number(contratoReajuste.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui aplicar o reajuste.'))
+    await supabase.from('imoveis').update({ aluguel: novo }).eq('id', Number(contratoReajuste.imovel_id))
+    await registrarAuditoria('reajuste', 'contratos', Number(contratoReajuste.id), `IPCA ${reajusteIpca}%: ${formatarReais(antigo)} → ${formatarReais(novo)}`)
+    setMsg(`Reajuste aplicado: aluguel de ${formatarReais(antigo)} para ${formatarReais(novo)}.`)
+    setReajusteIpca(0)
+    carregar()
   }
 
   // --- Gerar cobranças do mês: vigência + pró-rata; IPTU só se confirmado ---
   async function gerarCobrancasMes(competencia: string) {
+    limparMensagens()
     let geradas = 0
     for (const ct of contratos as Row[]) {
       if (ct.status !== 'ativo') continue
@@ -118,34 +599,281 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       }
     }
     await registrarAuditoria('gerar_cobranca', 'cobrancas', undefined, `${competencia}: ${geradas} geradas`)
-    setMsg(`${geradas} cobrança(s) gerada(s) para ${competencia}.`); carregar()
+    if (geradas === 0) {
+      setMsg('Nenhuma cobrança nova para este mês — já foram geradas ou nenhum contrato está na vigência.')
+    } else {
+      setMsg(`${geradas} cobrança(s) gerada(s) para ${competencia}. Confira na lista abaixo.`)
+    }
+    carregar()
+  }
+
+  // --- Baixa: marca a cobrança como paga e conta o aluguel recebido ---
+  // (é esse contador que liga a taxa de 10% a partir do 2º aluguel).
+  const [baixando, setBaixando] = useState<Row | null>(null)
+  const [baixaData, setBaixaData] = useState(hojeISO())
+  const [baixaForma, setBaixaForma] = useState('pix')
+  async function confirmarBaixa() {
+    if (!baixando) return
+    limparMensagens()
+    const { error } = await supabase.from('cobrancas').update({ status: 'pago', pago_em: baixaData, forma_pagamento: baixaForma }).eq('id', Number(baixando.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui dar baixa na cobrança.'))
+    let detalheTaxa = ''
+    if (String(baixando.tipo) === 'aluguel') {
+      const ct = contratos.find((c) => Number(c.id) === Number(baixando.contrato_id))
+      if (ct) {
+        const recebidos = Number(ct.alugueis_recebidos ?? 0) + 1
+        await supabase.from('contratos').update({ alugueis_recebidos: recebidos }).eq('id', Number(ct.id))
+        const aPartir = Number(ct.taxa_a_partir_do_aluguel ?? 2)
+        const taxa = taxaAdministracao(Number(ct.aluguel), recebidos, aPartir, Number(ct.taxa_admin_pct ?? 10))
+        detalheTaxa = recebidos >= aPartir
+          ? ` A taxa de ${formatarReais(taxa.taxa)} é devida pelo locador (10% a partir do ${aPartir}º aluguel recebido).`
+          : ` Falta(m) ${aPartir - recebidos} aluguel(is) para a taxa de 10% começar.`
+      }
+    }
+    await registrarAuditoria('baixa', 'cobrancas', Number(baixando.id), `${String(baixando.descricao)} — ${formatarReais(Number(baixando.valor))}`)
+    setMsg(`Baixa feita: ${String(baixando.descricao)} — ${formatarReais(Number(baixando.valor))} recebido em ${formatarData(baixaData)}.${detalheTaxa}`)
+    setBaixando(null)
+    carregar()
+  }
+
+  async function cancelarCobranca(c: Row) {
+    if (!confirm(`Cancelar a cobrança "${String(c.descricao)}" de ${formatarReais(Number(c.valor))}? Ela não poderá ser cobrada depois.`)) return
+    limparMensagens()
+    const { error } = await supabase.from('cobrancas').update({ status: 'cancelado' }).eq('id', Number(c.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui cancelar a cobrança.'))
+    await registrarAuditoria('cancelar', 'cobrancas', Number(c.id), String(c.descricao))
+    setMsg('Cobrança cancelada.')
+    carregar()
+  }
+
+  // --- Cobrança avulsa (condomínio, IPTU avulso, consumo, outros) ---
+  const [avulsa, setAvulsa] = useState({ contrato_id: '', tipo: 'outros', descricao: '', valor: 0, vencimento: hojeISO() })
+  async function lancarAvulsa(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!avulsa.contrato_id) return setErro('Escolha o contrato da cobrança avulsa.')
+    if (!avulsa.descricao.trim()) return setErro('Descreva a cobrança (ex.: Condomínio de dezembro).')
+    if (!(avulsa.valor > 0)) return setErro('O valor precisa ser maior que zero.')
+    const { error } = await supabase.from('cobrancas').insert({
+      contrato_id: Number(avulsa.contrato_id),
+      competencia: avulsa.vencimento.slice(0, 7),
+      tipo: avulsa.tipo,
+      descricao: avulsa.descricao.trim(),
+      valor: avulsa.valor,
+      vencimento: avulsa.vencimento,
+      status: 'pendente',
+    })
+    if (error) return setErro(erroAmigavel(error, 'Não consegui lançar a cobrança.'))
+    await registrarAuditoria('criar', 'cobrancas', undefined, avulsa.descricao.trim())
+    setMsg(`Cobrança avulsa lançada: ${avulsa.descricao.trim()} — ${formatarReais(avulsa.valor)}.`)
+    setAvulsa({ contrato_id: '', tipo: 'outros', descricao: '', valor: 0, vencimento: hojeISO() })
+    carregar()
+  }
+
+  // --- Encargos de atraso: multa 10% + juros 1% a.m. pro-rata + IPCA ---
+  const [encargosCobrancaId, setEncargosCobrancaId] = useState('')
+  const [encargosIpca, setEncargosIpca] = useState(0)
+  const cobrancaEncargos = cobrancas.find((c) => String(c.id) === encargosCobrancaId)
+  const calculoEncargos = cobrancaEncargos
+    ? encargosAtraso(Number(cobrancaEncargos.valor), String(cobrancaEncargos.vencimento), hojeISO(), encargosIpca)
+    : null
+  async function lancarEncargos(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!cobrancaEncargos || !calculoEncargos) return setErro('Escolha a cobrança em atraso.')
+    if (calculoEncargos.dentroDoPrazo) return setErro('Esta cobrança ainda está no prazo (tolerância de 1 dia) — não há encargos a lançar.')
+    const { error } = await supabase.from('cobrancas').insert({
+      contrato_id: Number(cobrancaEncargos.contrato_id),
+      competencia: String(cobrancaEncargos.competencia),
+      tipo: 'outros',
+      descricao: `Encargos de atraso — ${String(cobrancaEncargos.descricao)} (multa 10% + juros 1% a.m. pro-rata${encargosIpca > 0 ? ` + IPCA ${encargosIpca}%` : ''})`,
+      valor: calculoEncargos.total,
+      vencimento: hojeISO(),
+      status: 'pendente',
+    })
+    if (error) return setErro(erroAmigavel(error, 'Não consegui lançar os encargos.'))
+    await registrarAuditoria('criar', 'cobrancas', undefined, `Encargos de atraso: ${formatarReais(calculoEncargos.total)}`)
+    setMsg(`Encargos lançados: ${calculoEncargos.explicacao}.`)
+    setEncargosCobrancaId('')
+    setEncargosIpca(0)
+    carregar()
+  }
+
+  // --- Demonstrativo ao locador (o aluguel é pago direto a ele) ---
+  const [demoContratoId, setDemoContratoId] = useState('')
+  const [demoCompetencia, setDemoCompetencia] = useState(hojeISO().slice(0, 7))
+  const demoContrato = contratos.find((c) => String(c.id) === demoContratoId)
+  const demoBruto = demoContrato
+    ? cobrancas
+      .filter((c) => Number(c.contrato_id) === Number(demoContrato.id) && String(c.competencia) === demoCompetencia && String(c.tipo) === 'aluguel' && ['pago', 'recebido', 'baixado'].includes(String(c.status)))
+      .reduce((s, c) => s + Number(c.valor), 0)
+    : 0
+  const demoTaxa = demoContrato
+    ? taxaAdministracao(demoBruto, Number(demoContrato.alugueis_recebidos ?? 0), Number(demoContrato.taxa_a_partir_do_aluguel ?? 2), Number(demoContrato.taxa_admin_pct ?? 10))
+    : null
+  async function gerarDemonstrativo(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!demoContrato || !demoTaxa) return setErro('Escolha o contrato do demonstrativo.')
+    if (!(demoBruto > 0)) return setErro('Não há aluguel pago neste mês para este contrato — nada a demonstrar.')
+    if (repasses.some((r) => Number(r.contrato_id) === Number(demoContrato.id) && String(r.competencia) === demoCompetencia)) {
+      return setErro('Já existe um demonstrativo deste contrato para este mês.')
+    }
+    const liquido = Number((demoBruto - demoTaxa.taxa).toFixed(2))
+    const { error } = await supabase.from('repasses').insert({
+      contrato_id: Number(demoContrato.id),
+      competencia: demoCompetencia,
+      bruto: demoBruto,
+      taxa_pct: Number(demoContrato.taxa_admin_pct ?? 10),
+      taxa_valor: demoTaxa.taxa,
+      liquido,
+      observacao: 'Demonstrativo: o aluguel foi pago direto ao locador; a taxa é devida à administração.',
+    })
+    if (error) return setErro(erroAmigavel(error, 'Não consegui gerar o demonstrativo.'))
+    await registrarAuditoria('criar', 'repasses', undefined, `Demonstrativo ${demoCompetencia}: bruto ${formatarReais(demoBruto)}, taxa ${formatarReais(demoTaxa.taxa)}`)
+    setMsg(`Demonstrativo gerado: o locador recebeu ${formatarReais(demoBruto)} e a taxa devida é ${formatarReais(demoTaxa.taxa)}.`)
+    carregar()
+  }
+
+  async function marcarTaxaRecebida(r: Row) {
+    if (!confirm(`Confirmar que a taxa de ${formatarReais(Number(r.taxa_valor))} (${String(r.competencia)}) foi recebida do locador?`)) return
+    limparMensagens()
+    const { error } = await supabase.from('repasses').update({ pago_em: hojeISO() }).eq('id', Number(r.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui marcar a taxa como recebida.'))
+    await registrarAuditoria('baixa', 'repasses', Number(r.id), `Taxa recebida: ${formatarReais(Number(r.taxa_valor))}`)
+    setMsg('Taxa marcada como recebida.')
+    carregar()
   }
 
   // --- Gerar Pix: chave validada/normalizada; boleto segue simulado ---
-  const [pixForm, setPixForm] = useState({ cobranca_id: '', beneficiario: '', cidade: 'Jundiai', chave: '', tipo: 'cpf' as TipoChavePix, valor: 0 })
+  const [pixForm, setPixForm] = useState({ cobranca_id: '', conta_id: '', beneficiario: '', cidade: 'Jundiai', chave: '', tipo: 'cpf' as TipoChavePix, valor: 0 })
+  function escolherCobrancaPix(id: string) {
+    const cob = cobrancas.find((c) => String(c.id) === id)
+    setPixForm((f) => ({ ...f, cobranca_id: id, valor: cob ? Number(cob.valor) : f.valor }))
+  }
+  function escolherContaPix(id: string) {
+    const conta = contasRecebimento.find((c) => String(c.id) === id)
+    if (!conta) return setPixForm((f) => ({ ...f, conta_id: id }))
+    setPixForm((f) => ({
+      ...f,
+      conta_id: id,
+      beneficiario: String(conta.titular_nome ?? conta.proprietario_nome ?? f.beneficiario),
+      cidade: String(conta.cidade ?? f.cidade),
+      chave: String(conta.chave_pix ?? f.chave),
+      tipo: String(conta.tipo_chave_pix ?? f.tipo) as TipoChavePix,
+    }))
+  }
   async function gerarPix(e: React.FormEvent) {
     e.preventDefault()
+    limparMensagens()
     try {
       const chave = normalizarChavePix(pixForm.chave, pixForm.tipo)
       const codigo = gerarPixCopiaCola({ chavePix: chave, tipoChave: pixForm.tipo, beneficiario: pixForm.beneficiario, cidade: pixForm.cidade, valor: pixForm.valor })
+      const cobPix = cobrancas.find((c) => String(c.id) === pixForm.cobranca_id)
+      const contratoPix = cobPix ? contratos.find((c) => Number(c.id) === Number(cobPix.contrato_id)) : undefined
       const { error } = await supabase.from('boletos').insert({
         cobranca_id: pixForm.cobranca_id ? Number(pixForm.cobranca_id) : null,
-        beneficiario: pixForm.beneficiario, pagador_nome: '', valor: pixForm.valor,
-        vencimento: new Date().toISOString().slice(0, 10), chave_pix: chave, tipo_chave_pix: pixForm.tipo,
+        conta_id: pixForm.conta_id ? Number(pixForm.conta_id) : null,
+        beneficiario: pixForm.beneficiario, pagador_nome: contratoPix ? String(contratoPix.inquilino_nome) : '',
+        descricao: cobPix ? String(cobPix.descricao) : null,
+        valor: pixForm.valor,
+        vencimento: hojeISO(), chave_pix: chave, tipo_chave_pix: pixForm.tipo,
         cidade: pixForm.cidade, pix_copia_cola: codigo, linha_digitavel_simulada: 'BOLETO SIMULADO — NÃO COMPENSA EM BANCO',
       })
       if (error) throw new Error(error.message)
       setQr(await qrCodePix(codigo))
       await registrarAuditoria('gerar_pix', 'boletos', undefined, `R$ ${pixForm.valor.toFixed(2)} para ${pixForm.beneficiario}`)
-      setMsg('Pix gerado. Confira o QR Code abaixo.'); carregar()
+      setMsg('Pix gerado. Confira o QR Code abaixo e envie à inquilina.')
+      setPixForm((f) => ({ ...f, cobranca_id: '', valor: 0 }))
+      carregar()
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Erro ao gerar Pix.')
+      setErro(erroAmigavel(err, 'Não consegui gerar o Pix. Confira a chave e o valor.'))
     }
+  }
+
+  // --- Contas de recebimento (do proprietário, para o Pix) ---
+  const [contaForm, setContaForm] = useState({ proprietario_nome: '', rotulo: '', banco: '', agencia: '', conta: '', tipo_conta: 'corrente', titular_nome: '', titular_doc: '', chave_pix: '', tipo_chave_pix: 'cpf' as TipoChavePix, cidade: 'Jundiaí', padrao: false })
+  async function salvarConta(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!contaForm.proprietario_nome.trim() || !contaForm.rotulo.trim() || !contaForm.banco.trim() || !contaForm.agencia.trim() || !contaForm.conta.trim() || !contaForm.titular_nome.trim() || !contaForm.titular_doc.trim()) {
+      return setErro('Preencha todos os campos da conta (proprietário, rótulo, banco, agência, conta, titular e documento).')
+    }
+    try {
+      const chave = normalizarChavePix(contaForm.chave_pix, contaForm.tipo_chave_pix)
+      const { error } = await supabase.from('contas_recebimento').insert({
+        proprietario_nome: contaForm.proprietario_nome.trim(),
+        rotulo: contaForm.rotulo.trim(),
+        banco: contaForm.banco.trim(),
+        agencia: contaForm.agencia.trim(),
+        conta: contaForm.conta.trim(),
+        tipo_conta: contaForm.tipo_conta,
+        titular_nome: contaForm.titular_nome.trim(),
+        titular_doc: contaForm.titular_doc.trim(),
+        chave_pix: chave,
+        tipo_chave_pix: contaForm.tipo_chave_pix,
+        cidade: contaForm.cidade.trim() || 'Jundiaí',
+        padrao: contaForm.padrao,
+      })
+      if (error) return setErro(erroAmigavel(error, 'Não consegui salvar a conta.'))
+      await registrarAuditoria('criar', 'contas_recebimento', undefined, contaForm.rotulo.trim())
+      setMsg('Conta de recebimento cadastrada. Ela já aparece para gerar o Pix.')
+      setContaForm({ proprietario_nome: '', rotulo: '', banco: '', agencia: '', conta: '', tipo_conta: 'corrente', titular_nome: '', titular_doc: '', chave_pix: '', tipo_chave_pix: 'cpf', cidade: 'Jundiaí', padrao: false })
+      carregar()
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Confira a chave Pix e tente de novo.'))
+    }
+  }
+
+  // --- Contas de consumo: registro + lançamento como cobrança ---
+  const [novaConta, setNovaConta] = useState({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO() })
+  async function registrarContaConsumo(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!novaConta.contrato_id) return setErro('Escolha o contrato da conta de consumo.')
+    if (!(novaConta.valor_total > 0)) return setErro('Informe o valor total da conta.')
+    const { data: criado, error } = await supabase.from('contas_consumo').insert({
+      contrato_id: Number(novaConta.contrato_id),
+      tipo: novaConta.tipo,
+      concessionaria: novaConta.concessionaria.trim() || null,
+      leitura_anterior: novaConta.leitura_anterior || null,
+      leitura_atual: novaConta.leitura_atual || null,
+      valor_total: novaConta.valor_total,
+      competencia: novaConta.vencimento.slice(0, 7),
+      vencimento: novaConta.vencimento,
+      status: 'pendente',
+    }).select('id').single()
+    if (error) return setErro(erroAmigavel(error, 'Não consegui registrar a conta de consumo.'))
+    await registrarAuditoria('criar', 'contas_consumo', (criado as { id?: number } | null)?.id, `${novaConta.tipo} — ${formatarReais(novaConta.valor_total)}`)
+    setMsg('Conta de consumo registrada.')
+    setNovaConta({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO() })
+    carregar()
+  }
+
+  async function lancarCobrancaConsumo(c: Row) {
+    limparMensagens()
+    if (!c.valor_total || !(Number(c.valor_total) > 0)) return setErro('Esta conta não tem valor total — informe o valor antes de lançar a cobrança.')
+    if (c.cobranca_id) return setErro('Esta conta já virou cobrança.')
+    const { data: criada, error } = await supabase.from('cobrancas').insert({
+      contrato_id: Number(c.contrato_id),
+      competencia: String(c.competencia ?? String(c.vencimento).slice(0, 7)),
+      tipo: 'consumo',
+      descricao: `Consumo ${String(c.tipo)} — ${String(c.concessionaria ?? '')} ${String(c.competencia ?? '')}`.trim(),
+      valor: Number(c.valor_total),
+      vencimento: String(c.vencimento),
+      status: 'pendente',
+    }).select('id').single()
+    if (error) return setErro(erroAmigavel(error, 'Não consegui lançar a cobrança de consumo.'))
+    await supabase.from('contas_consumo').update({ status: 'rateada', cobranca_id: (criada as { id?: number } | null)?.id ?? null }).eq('id', Number(c.id))
+    await registrarAuditoria('criar', 'cobrancas', (criada as { id?: number } | null)?.id, `Consumo ${String(c.tipo)} — ${formatarReais(Number(c.valor_total))}`)
+    setMsg('Cobrança de consumo lançada na aba Financeiro.')
+    carregar()
   }
 
   // --- Calculadora proporcional (consumo) ---
   const [calc, setCalc] = useState({ metodo: 'prorata_dias' as const, valorTotal: 0, diasOcupados: 0, diasPeriodo: 30, leituraAnterior: 0, leituraAtual: 0, tarifa: 0, percentual: 100 })
   function calcular() {
+    limparMensagens()
     try {
       const r = calc.metodo === 'prorata_dias'
         ? prorataDias(calc.valorTotal, calc.diasOcupados, calc.diasPeriodo)
@@ -153,7 +881,80 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           ? porLeitura(calc.leituraAnterior, calc.leituraAtual, calc.tarifa)
           : porRateio(calc.valorTotal, { percentual: calc.percentual })
       setMsg(`${r.explicacao}`)
-    } catch (err) { setMsg(err instanceof Error ? err.message : 'Erro no cálculo.') }
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Não consegui calcular. Confira os números.'))
+    }
+  }
+
+  // --- Demandas / chamados: registro com protocolo e classificação ---
+  const [novaDemanda, setNovaDemanda] = useState({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '' })
+  async function registrarDemanda(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!novaDemanda.contrato_id) return setErro('Escolha o contrato da demanda.')
+    if (!novaDemanda.titulo.trim() || !novaDemanda.descricao.trim()) return setErro('Informe o título e a descrição da demanda.')
+    let protocolo = ''
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      const candidato = `DM-${hojeISO().replaceAll('-', '')}-${gerarCodigoConvite(4)}`
+      const { data } = await supabase.from('chamados').select('id').eq('protocolo', candidato).maybeSingle()
+      if (!data) { protocolo = candidato; break }
+    }
+    if (!protocolo) return setErro('Não consegui gerar o protocolo. Tente de novo.')
+    const { data: criado, error } = await supabase.from('chamados').insert({
+      contrato_id: Number(novaDemanda.contrato_id),
+      protocolo,
+      tipo: novaDemanda.tipo,
+      titulo: novaDemanda.titulo.trim(),
+      descricao: novaDemanda.descricao.trim(),
+      prioridade: novaDemanda.prioridade,
+      status: 'aberto',
+      responsavel_lei: novaDemanda.responsavel_lei || null,
+    }).select('id').single()
+    if (error) return setErro(erroAmigavel(error, 'Não consegui registrar a demanda.'))
+    await registrarAuditoria('criar', 'chamados', (criado as { id?: number } | null)?.id, `${protocolo} — ${novaDemanda.titulo.trim()}`)
+    setMsg(`Demanda registrada! Protocolo ${protocolo}.${novaDemanda.responsavel_lei ? '' : ' Classifique de quem é a responsabilidade (locador ou inquilino) na aba Chamados.'}`)
+    setNovaDemanda({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '' })
+    carregar()
+  }
+
+  const [respondendo, setRespondendo] = useState<Row | null>(null)
+  const [respostaTexto, setRespostaTexto] = useState('')
+  const [respostaStatus, setRespostaStatus] = useState('em_analise')
+  const [respostaResponsavel, setRespostaResponsavel] = useState('')
+  async function enviarResposta(e: React.FormEvent) {
+    e.preventDefault()
+    if (!respondendo) return
+    limparMensagens()
+    if (!respostaTexto.trim()) return setErro('Escreva a resposta ao chamado.')
+    const { error: erroMsg } = await supabase.from('chamado_mensagens').insert({
+      chamado_id: Number(respondendo.id),
+      autor_id: perfil.id,
+      autor_nome: perfil.nome,
+      mensagem: respostaTexto.trim(),
+    })
+    if (erroMsg) return setErro(erroAmigavel(erroMsg, 'Não consegui enviar a resposta.'))
+    const { error } = await supabase.from('chamados').update({
+      status: respostaStatus,
+      ...(respostaResponsavel ? { responsavel_lei: respostaResponsavel } : {}),
+    }).eq('id', Number(respondendo.id))
+    if (error) return setErro(erroAmigavel(error, 'Resposta salva, mas não consegui atualizar o chamado.'))
+    await registrarAuditoria('responder', 'chamados', Number(respondendo.id), `${String(respondendo.protocolo)} — ${respostaTexto.trim().slice(0, 80)}`)
+    setMsg('Resposta registrada no chamado.')
+    setRespondendo(null)
+    setRespostaTexto('')
+    setRespostaStatus('em_analise')
+    setRespostaResponsavel('')
+    carregar()
+  }
+
+  async function fecharChamado(c: Row) {
+    if (!confirm(`Fechar o chamado ${String(c.protocolo)} — ${String(c.titulo)}?`)) return
+    limparMensagens()
+    const { error } = await supabase.from('chamados').update({ status: 'fechado' }).eq('id', Number(c.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui fechar o chamado.'))
+    await registrarAuditoria('fechar', 'chamados', Number(c.id), String(c.protocolo))
+    setMsg('Chamado fechado.')
+    carregar()
   }
 
   // --- Convites: Lucas gera o código; a pessoa cria a própria conta ---
@@ -161,7 +962,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [ultimoConvite, setUltimoConvite] = useState<Convite | null>(null)
   async function gerarConvite(e: React.FormEvent) {
     e.preventDefault()
-    setMsg('')
+    limparMensagens()
     try {
       const criado = await criarConvite({
         papel: novoConvite.papel,
@@ -177,29 +978,108 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       setMsg(`Convite criado: ${criado.codigo} — link copiado. Vale 7 dias, uso único.`)
       carregar()
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Erro ao gerar convite. Rode a migration 0002 no Supabase.')
+      setErro(erroAmigavel(err, 'Não consegui gerar o convite. Rode a migration 0002 no Supabase.'))
     }
   }
   async function revogar(id: number) {
     if (!confirm('Revogar este convite? Ele não poderá mais ser usado.')) return
-    await revogarConvite(id)
-    setMsg('Convite revogado.')
+    limparMensagens()
+    try {
+      await revogarConvite(id)
+      setMsg('Convite revogado.')
+      carregar()
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Não consegui revogar o convite.'))
+    }
+  }
+
+  // --- Acessos: redefinir senha por e-mail e ativar/desativar ---
+  async function redefinirSenhaAcesso(a: Row) {
+    const email = String(a.email ?? '')
+    if (!email) return setErro('Este acesso não tem e-mail cadastrado.')
+    if (!confirm(`Enviar e-mail de redefinição de senha para ${email}? A pessoa cria a senha nova pelo link do e-mail.`)) return
+    limparMensagens()
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` })
+    if (error) return setErro(erroAmigavel(error, 'Não consegui enviar o e-mail. O envio pode ter batido no limite — tente de novo em alguns minutos.'))
+    await registrarAuditoria('redefinir_senha', 'profiles', undefined, email)
+    setMsg(`E-mail de redefinição enviado para ${email}. Peça para a pessoa olhar a caixa de entrada e o spam.`)
+  }
+  async function alternarAtivoAcesso(a: Row) {
+    if (String(a.id) === perfil.id) return setErro('Você não pode desativar o próprio acesso.')
+    const vaiDesativar = Boolean(a.ativo)
+    if (!confirm(vaiDesativar ? `Desativar o acesso de ${String(a.nome)}? A pessoa não entra mais até reativar.` : `Reativar o acesso de ${String(a.nome)}?`)) return
+    limparMensagens()
+    const { error } = await supabase.from('profiles').update({ ativo: !vaiDesativar }).eq('id', String(a.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui mudar o acesso.'))
+    await registrarAuditoria(vaiDesativar ? 'desativar' : 'reativar', 'profiles', undefined, String(a.nome))
+    setMsg(vaiDesativar ? `Acesso de ${String(a.nome)} desativado.` : `Acesso de ${String(a.nome)} reativado.`)
+    carregar()
+  }
+
+  // --- Lembretes: ajustes (o envio automático em si depende da rotina do servidor) ---
+  const [configForm, setConfigForm] = useState({
+    dias_antes: 5, enviar_no_dia: true, dias_depois: 1,
+    assunto: 'Lembrete de pagamento — aluguel',
+    corpo: 'Olá {{inquilino}}, o aluguel de {{imovel}} no valor de R$ {{valor}} vence em {{vencimento}}. Pix copia e cola: {{pix}}',
+    assinatura: 'Lucas Imóveis X — Administração de Locações',
+  })
+  const [configFormInit, setConfigFormInit] = useState(false)
+  useEffect(() => {
+    if (config && !configFormInit) {
+      setConfigForm({
+        dias_antes: Number(config.dias_antes ?? 5),
+        enviar_no_dia: Boolean(config.enviar_no_dia ?? true),
+        dias_depois: Number(config.dias_depois ?? 1),
+        assunto: String(config.assunto ?? ''),
+        corpo: String(config.corpo ?? ''),
+        assinatura: String(config.assinatura ?? ''),
+      })
+      setConfigFormInit(true)
+    }
+  }, [config, configFormInit])
+  async function salvarConfigLembretes(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    const dados = {
+      dias_antes: configForm.dias_antes,
+      enviar_no_dia: configForm.enviar_no_dia,
+      dias_depois: configForm.dias_depois,
+      assunto: configForm.assunto.trim(),
+      corpo: configForm.corpo.trim(),
+      assinatura: configForm.assinatura.trim(),
+    }
+    const { error } = config?.id
+      ? await supabase.from('config_lembretes').update(dados).eq('id', Number(config.id))
+      : await supabase.from('config_lembretes').insert(dados)
+    if (error) return setErro(erroAmigavel(error, 'Não consegui salvar os ajustes de lembrete.'))
+    await registrarAuditoria('configurar', 'config_lembretes', undefined, 'Ajustes de lembrete')
+    setMsg('Ajustes de lembrete salvos. O envio automático continua desligado até a rotina do servidor ficar pronta.')
     carregar()
   }
 
   async function exportar() {
-    const b = await exportarBackup()
-    baixarJson(`backup-admin-${new Date().toISOString().slice(0, 10)}.json`, b)
-    await registrarAuditoria('exportar_backup')
-    setMsg('Backup exportado (JSON com checksum SHA-256).')
+    limparMensagens()
+    try {
+      const b = await exportarBackup()
+      baixarJson(`backup-admin-${hojeISO()}.json`, b)
+      await registrarAuditoria('exportar_backup')
+      setMsg('Backup exportado (JSON com checksum SHA-256).')
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Não consegui exportar o backup.'))
+    }
   }
   async function restaurar(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
-    if (!f || !perfil.responsavel) return setMsg('Só o responsável restaura backup.')
+    if (!f || !perfil.responsavel) return setErro('Só o responsável restaura backup.')
     if (!confirm('Restaurar substitui todos os dados atuais. Confirmar?')) return
-    const arquivo = JSON.parse(await f.text()) as BackupFile
-    await validarBackup(arquivo)
-    setMsg('Backup válido (checksum confere). Restauração completa exige service_role — veja README, seção Backup.')
+    limparMensagens()
+    try {
+      const arquivo = JSON.parse(await f.text()) as BackupFile
+      await validarBackup(arquivo)
+      setMsg('Backup válido (checksum confere). Restauração completa exige service_role — veja README, seção Backup.')
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Arquivo de backup inválido ou corrompido. Nada foi restaurado.'))
+    }
   }
 
   const totalReceber = cobrancas.filter((c) => c.status === 'pendente').reduce((s, c) => s + Number(c.valor), 0)
@@ -207,16 +1087,21 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     .filter((c) => ['pago', 'recebido', 'baixado'].includes(String(c.status)))
     .reduce((s, c) => s + Number(c.valor), 0)
   const contratosAtivos = contratos.filter((c) => c.status === 'ativo')
+  // Taxa do mês: 10% só dos contratos que já receberam o 2º aluguel (regra por contrato).
+  const taxaMes = contratosAtivos.reduce(
+    (s, c) => s + taxaAdministracao(Number(c.aluguel), Number(c.alugueis_recebidos ?? 0), Number(c.taxa_a_partir_do_aluguel ?? 2), Number(c.taxa_admin_pct ?? 10)).taxa,
+    0,
+  )
   const chamadosAbertos = chamados.filter((c) => ['aberto', 'em_analise', 'em análise'].includes(String(c.status)))
   const consumoPendente = consumo.filter((c) => c.status === 'pendente')
-  const hoje = new Date().toISOString().slice(0, 10)
+  const hoje = hojeISO()
   const mesNome = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
   const proximosVencimentos = cobrancas
     .filter((c) => c.status === 'pendente')
     .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
     .slice(0, 5)
   const inadimplencia = cobrancas.filter((c) => c.status === 'pendente' && String(c.vencimento) < hoje)
-  const em90Dias = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const em90Dias = somarDias(hoje, 90)
   const contratosVencendo = contratos.filter(
     (c) => String(c.fim) >= hoje && String(c.fim) <= em90Dias,
   )
@@ -230,7 +1115,6 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       .reduce((s, c) => s + Number(c.valor), 0),
   }))
   const maxGrafico = Math.max(1, ...grafico.flatMap((g) => [g.previsto, g.recebido]))
-  const formatarReais = (v: number) => `R$ ${v.toFixed(2)}`
 
   return (
     <div className="app-shell">
@@ -240,7 +1124,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
           <nav className="app-nav">
             {ABAS.map((a) => (
-              <button key={a} onClick={() => setAba(a)} className={`tab${aba === a ? ' tab-active' : ''}`}>
+              <button key={a} onClick={() => setAba(a)} className={`tab${aba === a ? ' tab-active' : ''}`} aria-current={aba === a ? 'page' : undefined}>
                 <span className="tab-full">{a}</span>
                 <span className="tab-short">{ROTULO_CURTO[a] ?? a.split(' ')[0]}</span>
               </button>
@@ -254,21 +1138,34 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       </header>
       <main className="container">
       {msg && <p className="msg">{msg}</p>}
+      {erro && <p className="erro-box">{erro}</p>}
 
+      {carregandoInicial ? (
+        <p className="carregando">Carregando seus dados…</p>
+      ) : (
+      <>
       {aba === 'Visão Geral' && (
         <div>
           <h2 className="page-title">Mês de {mesNome}</h2>
+          {imoveis.length > 0 && contratos.length === 0 && (
+            <p className="proximo-passo">Próximo passo: cadastre o contrato do imóvel na aba Contratos.</p>
+          )}
+          {contratosAtivos.length > 0 && cobrancas.filter((c) => c.status === 'pendente').length === 0 && (
+            <p className="proximo-passo">Próximo passo: gere as cobranças do mês na aba Financeiro.</p>
+          )}
+          {cobrancas.some((c) => c.status === 'pendente') && (
+            <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Boletos & Pix e envie à inquilina.</p>
+          )}
           <div className="kpi-grid">
             <div className="kpi"><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></div>
             <div className="kpi"><p className="kpi-label">Recebido</p><p className="kpi-value">{formatarReais(totalRecebido)}</p><p className="kpi-sub">Cobranças pagas / baixadas</p></div>
             <div className="kpi"><p className="kpi-label">Imóveis</p><p className="kpi-value">{imoveis.length}</p><p className="kpi-sub">{imoveis.filter((i) => i.status === 'alugado').length} alugado(s)</p></div>
-            <div className="kpi"><p className="kpi-label">Sua taxa do mês</p><p className="kpi-value">{formatarReais(contratosAtivos.reduce((s, c) => s + Number(c.aluguel) * 0.1, 0))}</p><p className="kpi-sub">10% — só a partir do 2º aluguel recebido</p></div>
+            <div className="kpi"><p className="kpi-label">Sua taxa do mês</p><p className="kpi-value">{formatarReais(taxaMes)}</p><p className="kpi-sub">10% — só dos contratos a partir do 2º aluguel recebido</p></div>
           </div>
           <div className="mini-grid">
             <div className="mini-stat"><p className="mini-value">{imoveis.length}</p><p className="mini-label">Imóveis</p></div>
             <div className="mini-stat"><p className="mini-value">{contratosAtivos.length}</p><p className="mini-label">Contratos ativos</p></div>
             <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Chamados abertos</p></div>
-            <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Demandas abertas</p></div>
             <div className="mini-stat"><p className="mini-value">{consumoPendente.length}</p><p className="mini-label">Contas de consumo pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{cobrancas.filter((c) => c.status === 'pendente').length}</p><p className="mini-label">Cobranças pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
@@ -295,7 +1192,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h3>Próximos vencimentos</h3>
               {proximosVencimentos.length === 0 ? <p className="muted">Nenhum vencimento próximo.</p> : (
                 <ul className="section-list">
-                  {proximosVencimentos.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {String(c.vencimento)}</li>)}
+                  {proximosVencimentos.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {formatarData(c.vencimento)}</li>)}
                 </ul>
               )}
             </section>
@@ -303,7 +1200,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h3>Inadimplência</h3>
               {inadimplencia.length === 0 ? <p className="muted">Nenhuma cobrança vencida.</p> : (
                 <ul className="section-list">
-                  {inadimplencia.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — venceu {String(c.vencimento)}</li>)}
+                  {inadimplencia.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — venceu {formatarData(c.vencimento)}</li>)}
                 </ul>
               )}
             </section>
@@ -311,7 +1208,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h3>Contratos vencendo em até 90 dias</h3>
               {contratosVencendo.length === 0 ? <p className="muted">Nenhum contrato vencendo em até 90 dias.</p> : (
                 <ul className="section-list">
-                  {contratosVencendo.map((c) => <li key={c.id as number}>{String(c.inquilino_nome)} — termina em {String(c.fim)}</li>)}
+                  {contratosVencendo.map((c) => <li key={c.id as number}>{String(c.inquilino_nome)} — termina em {formatarData(c.fim)}</li>)}
                 </ul>
               )}
             </section>
@@ -330,63 +1227,408 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Imóveis' && (
         <section>
-          <Tabela linhas={imoveis} colunas={['id', 'titulo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'status']} />
+          <h2 className="page-title">Imóveis</h2>
+          <p className="muted">Cadastre cada imóvel com o tipo certo — apartamento, casa, galpão, terreno… Depois do imóvel, o próximo passo é o contrato, na aba Contratos.</p>
+          <Tabela linhas={imoveis} colunas={['id', 'titulo', 'tipo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'area_privativa', 'status']} vazio="Nenhum imóvel cadastrado. Use o formulário abaixo para cadastrar o primeiro." />
           <h3>Cadastrar imóvel</h3>
           <form onSubmit={salvarImovel} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
-            <input required placeholder="Título (ex.: Ap. 101 — Condomínio Exemplo)" value={imovel.titulo} onChange={(e) => setImovel({ ...imovel, titulo: e.target.value })} />
-            <input required placeholder="Endereço" value={imovel.endereco} onChange={(e) => setImovel({ ...imovel, endereco: e.target.value })} />
-            <input required placeholder="Proprietário" value={imovel.proprietario_nome} onChange={(e) => setImovel({ ...imovel, proprietario_nome: e.target.value })} />
-            <label>Aluguel <input type="number" value={imovel.aluguel} onChange={(e) => setImovel({ ...imovel, aluguel: Number(e.target.value) })} /></label>
-            <label>Condomínio <input type="number" value={imovel.condominio} onChange={(e) => setImovel({ ...imovel, condominio: Number(e.target.value) })} /></label>
-            <label>IPTU mensal (fica como parcela a confirmar até você confirmar) <input type="number" value={imovel.iptu_mensal} onChange={(e) => setImovel({ ...imovel, iptu_mensal: Number(e.target.value) })} /></label>
+            <label>Tipo do imóvel
+              <select value={imovel.tipo} onChange={(e) => setImovel({ ...imovel, tipo: e.target.value })}>
+                {TIPOS_IMOVEL.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
+              </select>
+            </label>
+            <label>Título <input required placeholder="Ex.: Ap. 307 — Residencial Algodoeiro" value={imovel.titulo} onChange={(e) => setImovel({ ...imovel, titulo: e.target.value })} /></label>
+            <label>Endereço <input required placeholder="Rua, número e complemento" value={imovel.endereco} onChange={(e) => setImovel({ ...imovel, endereco: e.target.value })} /></label>
+            <label>Bairro <input placeholder="Bairro (opcional)" value={imovel.bairro} onChange={(e) => setImovel({ ...imovel, bairro: e.target.value })} /></label>
+            <label>Cidade <input required value={imovel.cidade} onChange={(e) => setImovel({ ...imovel, cidade: e.target.value })} /></label>
+            <label>Proprietário <input required placeholder="Nome do proprietário" value={imovel.proprietario_nome} onChange={(e) => setImovel({ ...imovel, proprietario_nome: e.target.value })} /></label>
+            <label>Aluguel mensal (R$) <input type="number" min={0} step="0.01" value={imovel.aluguel || ''} onChange={(e) => setImovel({ ...imovel, aluguel: Number(e.target.value) || 0 })} /></label>
+            <label>Condomínio mensal (R$ — 0 se não tiver) <input type="number" min={0} step="0.01" value={imovel.condominio || ''} onChange={(e) => setImovel({ ...imovel, condominio: Number(e.target.value) || 0 })} /></label>
+            <label>IPTU mensal (R$ — fica como parcela a confirmar até você confirmar) <input type="number" min={0} step="0.01" value={imovel.iptu_mensal || ''} onChange={(e) => setImovel({ ...imovel, iptu_mensal: Number(e.target.value) || 0 })} /></label>
+            <label>Área privativa (m²) <input type="number" min={0} step="0.01" value={imovel.area_privativa || ''} onChange={(e) => setImovel({ ...imovel, area_privativa: Number(e.target.value) || 0 })} /></label>
+            <label>Quartos (se tiver) <input type="number" min={0} step={1} value={imovel.quartos || ''} onChange={(e) => setImovel({ ...imovel, quartos: Number(e.target.value) || 0 })} /></label>
+            <label>Vagas de garagem (se tiver) <input type="number" min={0} step={1} value={imovel.vagas_garagem || ''} onChange={(e) => setImovel({ ...imovel, vagas_garagem: Number(e.target.value) || 0 })} /></label>
+            <label>Matrícula (opcional) <input placeholder="Nº da matrícula" value={imovel.matricula} onChange={(e) => setImovel({ ...imovel, matricula: e.target.value })} /></label>
+            <label>Observação <input placeholder="Detalhes do imóvel (opcional)" value={imovel.observacao} onChange={(e) => setImovel({ ...imovel, observacao: e.target.value })} /></label>
             <button type="submit">Salvar imóvel</button>
           </form>
         </section>
       )}
 
-      {aba === 'Contratos' && <section><Tabela linhas={contratos} colunas={['id', 'inquilino_nome', 'locador_nome', 'inicio', 'fim', 'aluguel', 'taxa_a_partir_do_aluguel', 'codigo_portal', 'status']} /><p>O código do portal é gerado automaticamente no cadastro (6 caracteres). Cadastre o contrato com e-mail do inquilino para os lembretes.</p></section>}
+      {aba === 'Contratos' && (
+        <section>
+          <h2 className="page-title">Contratos</h2>
+          <p className="muted">O contrato liga o imóvel à inquilina e ao proprietário. O código do portal é criado sozinho no cadastro — é com ele que a inquilina entra no Portal.</p>
+          <Tabela
+            linhas={contratos}
+            colunas={['id', 'inquilino_nome', 'locador_nome', 'inicio', 'fim', 'dia_vencimento', 'aluguel', 'taxa_a_partir_do_aluguel', 'codigo_portal', 'status']}
+            vazio="Nenhum contrato. Cadastre o primeiro no formulário abaixo."
+            acoes={(c) => (
+              <>
+                <button className="btn-sm" onClick={() => prepararRenovacao(c)}>Renovar</button>
+                {c.status === 'ativo' && <button className="btn-sm btn-danger" onClick={() => abrirEncerramento(c)}>Encerrar</button>}
+              </>
+            )}
+          />
+          {encerrando && (
+            <div className="painel">
+              <h3>Encerrar contrato — {String(encerrando.inquilino_nome)}</h3>
+              <p className="muted">A rescisão precisa de 30 dias de aviso. A data sugerida já soma 30 dias a partir de hoje. O imóvel volta para vago e as cobranças futuras param de ser geradas.</p>
+              <label>Data de saída do imóvel <input type="date" value={dataSaida} onChange={(e) => setDataSaida(e.target.value)} /></label>
+              <div className="acao-linha">
+                <button className="btn-danger" onClick={() => void confirmarEncerramento()}>Confirmar encerramento</button>
+                <button onClick={() => setEncerrando(null)}>Cancelar</button>
+              </div>
+            </div>
+          )}
+          <h3 id="form-contrato">Cadastrar contrato</h3>
+          {imoveis.length === 0 ? (
+            <p className="muted">Nenhum imóvel cadastrado ainda — cadastre um na aba Imóveis antes do contrato.</p>
+          ) : (
+          <form onSubmit={salvarContrato} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Imóvel
+              <select required value={novoContrato.imovel_id} onChange={(e) => setNovoContrato({ ...novoContrato, imovel_id: e.target.value })}>
+                <option value="">Escolha o imóvel…</option>
+                {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)} — {rotuloTipoImovel(i.tipo)} — {formatarReais(Number(i.aluguel))}</option>)}
+              </select>
+            </label>
+            <label>Inquilina (nome completo) <input required placeholder="Nome da inquilina" value={novoContrato.inquilino_nome} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_nome: e.target.value })} /></label>
+            <label>E-mail da inquilina <input type="email" placeholder="Para os lembretes de vencimento" value={novoContrato.inquilino_email} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_email: e.target.value })} /></label>
+            <label>Contato da inquilina <input placeholder="Telefone / WhatsApp" value={novoContrato.inquilino_contato} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_contato: e.target.value })} /></label>
+            <label>Proprietário (nome completo) <input required placeholder="Nome do proprietário" value={novoContrato.locador_nome} onChange={(e) => setNovoContrato({ ...novoContrato, locador_nome: e.target.value })} /></label>
+            <label>Início do contrato <input required type="date" value={novoContrato.inicio} onChange={(e) => setNovoContrato({ ...novoContrato, inicio: e.target.value })} /></label>
+            <label>Fim do contrato <input required type="date" value={novoContrato.fim} onChange={(e) => setNovoContrato({ ...novoContrato, fim: e.target.value })} /></label>
+            <label>Dia do vencimento (1 a 28) <input required type="number" min={1} max={28} step={1} value={novoContrato.dia_vencimento} onChange={(e) => setNovoContrato({ ...novoContrato, dia_vencimento: Number(e.target.value) || 12 })} /></label>
+            <label>Aluguel mensal (R$) <input required type="number" min={0} step="0.01" value={novoContrato.aluguel || ''} onChange={(e) => setNovoContrato({ ...novoContrato, aluguel: Number(e.target.value) || 0 })} /></label>
+            <label>Índice de reajuste
+              <select value={novoContrato.indice} onChange={(e) => setNovoContrato({ ...novoContrato, indice: e.target.value })}>
+                {INDICES_REAJUSTE.map((x) => <option key={x.valor} value={x.valor}>{x.rotulo}</option>)}
+              </select>
+            </label>
+            <label>Garantia
+              <select value={novoContrato.garantia} onChange={(e) => setNovoContrato({ ...novoContrato, garantia: e.target.value })}>
+                {GARANTIAS.map((x) => <option key={x.valor} value={x.valor}>{x.rotulo}</option>)}
+              </select>
+            </label>
+            <label>Valor da caução (R$ — 0 se não tiver) <input type="number" min={0} step="0.01" value={novoContrato.caucao_valor || ''} onChange={(e) => setNovoContrato({ ...novoContrato, caucao_valor: Number(e.target.value) || 0 })} /></label>
+            <label>Taxa de administração (%) <input type="number" min={0} max={100} step={1} value={novoContrato.taxa_admin_pct} onChange={(e) => setNovoContrato({ ...novoContrato, taxa_admin_pct: Number(e.target.value) || 0 })} /></label>
+            <label>Taxa a partir do aluguel nº <input type="number" min={1} step={1} value={novoContrato.taxa_a_partir_do_aluguel} onChange={(e) => setNovoContrato({ ...novoContrato, taxa_a_partir_do_aluguel: Number(e.target.value) || 2 })} /></label>
+            <label className="check"><input type="checkbox" checked={novoContrato.lembretes_ativos} onChange={(e) => setNovoContrato({ ...novoContrato, lembretes_ativos: e.target.checked })} /> Enviar lembretes de vencimento por e-mail para a inquilina (quando o envio automático estiver ligado)</label>
+            <label>Observação <textarea rows={2} placeholder="Detalhes do contrato (opcional)" value={novoContrato.observacao} onChange={(e) => setNovoContrato({ ...novoContrato, observacao: e.target.value })} /></label>
+            <div className="acao-linha">
+              <button type="submit">Salvar contrato</button>
+              <button type="button" onClick={limparContrato}>Limpar</button>
+            </div>
+            <p className="muted">O código do portal (6 letras e números) é criado sozinho. A taxa é de 10% só a partir do 2º aluguel recebido. Se fechar a tela antes de salvar, o que você digitou fica guardado neste aparelho como rascunho.</p>
+          </form>
+          )}
+          <h3>Reajustar aluguel pelo IPCA (anual)</h3>
+          <p className="muted">Digite o IPCA acumulado do período (veja o índice oficial). O valor novo passa a valer nas próximas cobranças.</p>
+          <form onSubmit={aplicarReajuste} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Contrato
+              <select value={reajusteContratoId} onChange={(e) => setReajusteContratoId(e.target.value)}>
+                <option value="">Escolha o contrato…</option>
+                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)} — {formatarReais(Number(c.aluguel))}</option>)}
+              </select>
+            </label>
+            <label>IPCA acumulado (%) <input type="number" min={0} step="0.01" value={reajusteIpca || ''} onChange={(e) => setReajusteIpca(Number(e.target.value) || 0)} /></label>
+            {novoAluguelReajuste !== null && contratoReajuste && (
+              <p className="muted">Novo aluguel: <strong>{formatarReais(novoAluguelReajuste)}</strong> (antes {formatarReais(Number(contratoReajuste.aluguel))}).</p>
+            )}
+            <button type="submit">Aplicar reajuste</button>
+          </form>
+        </section>
+      )}
 
       {aba === 'Financeiro' && (
         <section>
-          <Tabela linhas={cobrancas} colunas={['id', 'competencia', 'tipo', 'descricao', 'valor', 'vencimento', 'status']} />
-          <p><button onClick={() => gerarCobrancasMes(new Date().toISOString().slice(0, 7))}>Gerar cobranças do mês atual</button> — respeita vigência, pró-rata no 1º/último mês e IPTU só se confirmado.</p>
+          <h2 className="page-title">Financeiro</h2>
+          <p className="muted">Aqui nascem as cobranças do mês, a baixa quando o aluguel entra e o demonstrativo do locador. O aluguel é pago direto ao locador — a administração só controla.</p>
+          <Tabela
+            linhas={cobrancas}
+            colunas={['id', 'competencia', 'tipo', 'descricao', 'valor', 'vencimento', 'pago_em', 'status']}
+            vazio="Nenhuma cobrança. Gere as cobranças do mês quando houver um contrato ativo."
+            acoes={(c) => c.status === 'pendente' ? (
+              <>
+                <button className="btn-sm btn-gold" onClick={() => { setBaixando(c); setBaixaData(hojeISO()); setBaixaForma('pix') }}>Dar baixa</button>
+                <button className="btn-sm btn-danger" onClick={() => void cancelarCobranca(c)}>Cancelar</button>
+              </>
+            ) : null}
+          />
+          {baixando && (
+            <div className="painel">
+              <h3>Dar baixa — {String(baixando.descricao)}</h3>
+              <p className="muted">Valor: {formatarReais(Number(baixando.valor))} — vencimento {formatarData(baixando.vencimento)}.</p>
+              <label>Data do pagamento <input type="date" value={baixaData} onChange={(e) => setBaixaData(e.target.value)} /></label>
+              <label>Forma de pagamento
+                <select value={baixaForma} onChange={(e) => setBaixaForma(e.target.value)}>
+                  <option value="pix">Pix</option>
+                  <option value="boleto">Boleto</option>
+                  <option value="transferencia">Transferência</option>
+                  <option value="dinheiro">Dinheiro</option>
+                  <option value="outro">Outro</option>
+                </select>
+              </label>
+              <div className="acao-linha">
+                <button className="btn-gold" onClick={() => void confirmarBaixa()}>Confirmar recebimento</button>
+                <button onClick={() => setBaixando(null)}>Cancelar</button>
+              </div>
+            </div>
+          )}
+          <p><button onClick={() => void gerarCobrancasMes(hoje.slice(0, 7))}>Gerar cobranças do mês atual</button> — respeita vigência, pró-rata no 1º/último mês e IPTU só se confirmado.</p>
+          <h3>Encargos de atraso (multa, juros e IPCA)</h3>
+          <p className="muted">Para cobranças vencidas há mais de 1 dia (tolerância). Multa de 10%, juros de 1% ao mês pro-rata e correção pelo IPCA.</p>
+          <form onSubmit={lancarEncargos} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Cobrança em atraso
+              <select value={encargosCobrancaId} onChange={(e) => setEncargosCobrancaId(e.target.value)}>
+                <option value="">Escolha a cobrança…</option>
+                {cobrancas.filter((c) => c.status === 'pendente' && String(c.vencimento) < hoje).map((c) => (
+                  <option key={c.id as number} value={String(c.id)}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — venceu {formatarData(c.vencimento)}</option>
+                ))}
+              </select>
+            </label>
+            <label>IPCA do período (%) — 0 se não for corrigir <input type="number" min={0} step="0.01" value={encargosIpca || ''} onChange={(e) => setEncargosIpca(Number(e.target.value) || 0)} /></label>
+            {calculoEncargos && !calculoEncargos.dentroDoPrazo && (
+              <p className="muted">{calculoEncargos.explicacao}</p>
+            )}
+            {calculoEncargos && calculoEncargos.dentroDoPrazo && (
+              <p className="muted">Esta cobrança ainda está no prazo — não há encargos a lançar.</p>
+            )}
+            <button type="submit">Lançar encargos</button>
+          </form>
+          <h3>Lançar cobrança avulsa</h3>
+          <p className="muted">Para condomínio, IPTU avulso, consumo ou qualquer outro valor do contrato.</p>
+          <form onSubmit={lancarAvulsa} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Contrato
+              <select value={avulsa.contrato_id} onChange={(e) => setAvulsa({ ...avulsa, contrato_id: e.target.value })}>
+                <option value="">Escolha o contrato…</option>
+                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+              </select>
+            </label>
+            <label>Tipo
+              <select value={avulsa.tipo} onChange={(e) => setAvulsa({ ...avulsa, tipo: e.target.value })}>
+                <option value="aluguel">Aluguel</option>
+                <option value="condominio">Condomínio</option>
+                <option value="iptu">IPTU</option>
+                <option value="consumo">Consumo</option>
+                <option value="outros">Outros</option>
+              </select>
+            </label>
+            <label>Descrição <input required placeholder="Ex.: Condomínio de dezembro" value={avulsa.descricao} onChange={(e) => setAvulsa({ ...avulsa, descricao: e.target.value })} /></label>
+            <label>Valor (R$) <input required type="number" min={0} step="0.01" value={avulsa.valor || ''} onChange={(e) => setAvulsa({ ...avulsa, valor: Number(e.target.value) || 0 })} /></label>
+            <label>Vencimento <input required type="date" value={avulsa.vencimento} onChange={(e) => setAvulsa({ ...avulsa, vencimento: e.target.value })} /></label>
+            <button type="submit">Lançar cobrança</button>
+          </form>
+          <h3>Demonstrativo ao locador</h3>
+          <p className="muted">O aluguel é pago direto ao locador — a administração não recebe nem repassa o dinheiro. O demonstrativo mostra o que ele recebeu no mês e quanto da taxa é devido à administração (10% só a partir do 2º aluguel recebido).</p>
+          <form onSubmit={gerarDemonstrativo} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Contrato
+              <select value={demoContratoId} onChange={(e) => setDemoContratoId(e.target.value)}>
+                <option value="">Escolha o contrato…</option>
+                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+              </select>
+            </label>
+            <label>Mês <input type="month" value={demoCompetencia} onChange={(e) => setDemoCompetencia(e.target.value)} /></label>
+            {demoContrato && (
+              <p className="muted">Aluguel recebido no mês: <strong>{formatarReais(demoBruto)}</strong> • Taxa devida: <strong>{formatarReais(demoTaxa?.taxa ?? 0)}</strong> • Líquido do locador: <strong>{formatarReais(demoBruto - (demoTaxa?.taxa ?? 0))}</strong></p>
+            )}
+            <button type="submit">Gerar demonstrativo</button>
+          </form>
+          <Tabela
+            linhas={repasses.map((r) => ({ ...r, contrato_id: `Contrato ${String(r.contrato_id)} — ${String(contratos.find((c) => Number(c.id) === Number(r.contrato_id))?.inquilino_nome ?? '')}` }))}
+            colunas={['contrato_id', 'competencia', 'bruto', 'taxa_pct', 'taxa_valor', 'liquido', 'pago_em']}
+            vazio="Nenhum demonstrativo gerado ainda."
+            acoes={(r) => !r.pago_em ? (
+              <button className="btn-sm" onClick={() => void marcarTaxaRecebida(r)}>Taxa recebida</button>
+            ) : null}
+          />
         </section>
       )}
 
       {aba === 'Boletos & Pix' && (
         <section>
-          <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} />
+          <h2 className="page-title">Boletos & Pix</h2>
+          <p className="muted">O Pix é de verdade: o dinheiro vai direto para a conta da chave cadastrada. O boleto é simulado — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
+          <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} vazio="Nenhum Pix gerado ainda." />
           <p className="aviso">Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
           <h3>Gerar Pix (cola e QR Code)</h3>
           <form onSubmit={gerarPix} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
-            <input placeholder="ID da cobrança (opcional)" value={pixForm.cobranca_id} onChange={(e) => setPixForm({ ...pixForm, cobranca_id: e.target.value })} />
-            <input required placeholder="Beneficiário" value={pixForm.beneficiario} onChange={(e) => setPixForm({ ...pixForm, beneficiario: e.target.value })} />
-            <input required placeholder="Cidade" value={pixForm.cidade} onChange={(e) => setPixForm({ ...pixForm, cidade: e.target.value })} />
-            <select value={pixForm.tipo} onChange={(e) => setPixForm({ ...pixForm, tipo: e.target.value as TipoChavePix })}>
-              <option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="telefone">Telefone</option><option value="email">E-mail</option><option value="aleatoria">Aleatória</option>
-            </select>
-            <input required placeholder="Chave Pix" value={pixForm.chave} onChange={(e) => setPixForm({ ...pixForm, chave: e.target.value })} />
-            <label>Valor <input required type="number" step="0.01" value={pixForm.valor || ''} onChange={(e) => setPixForm({ ...pixForm, valor: Number(e.target.value) })} /></label>
+            <label>Cobrança (opcional — preenche o valor)
+              <select value={pixForm.cobranca_id} onChange={(e) => escolherCobrancaPix(e.target.value)}>
+                <option value="">Avulso (sem cobrança)</option>
+                {cobrancas.filter((c) => c.status === 'pendente').map((c) => (
+                  <option key={c.id as number} value={String(c.id)}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {formatarData(c.vencimento)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Conta de recebimento (opcional — preenche beneficiário e chave)
+              <select value={pixForm.conta_id} onChange={(e) => escolherContaPix(e.target.value)}>
+                <option value="">Digitar manualmente</option>
+                {contasRecebimento.map((ct) => (
+                  <option key={ct.id as number} value={String(ct.id)}>{String(ct.rotulo)} — {String(ct.banco)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Beneficiário <input required placeholder="Nome de quem recebe" value={pixForm.beneficiario} onChange={(e) => setPixForm({ ...pixForm, beneficiario: e.target.value })} /></label>
+            <label>Cidade <input required placeholder="Cidade da conta" value={pixForm.cidade} onChange={(e) => setPixForm({ ...pixForm, cidade: e.target.value })} /></label>
+            <label>Tipo da chave Pix
+              <select value={pixForm.tipo} onChange={(e) => setPixForm({ ...pixForm, tipo: e.target.value as TipoChavePix })}>
+                <option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="telefone">Telefone</option><option value="email">E-mail</option><option value="aleatoria">Aleatória</option>
+              </select>
+            </label>
+            <label>Chave Pix <input required placeholder="Chave Pix de quem recebe" value={pixForm.chave} onChange={(e) => setPixForm({ ...pixForm, chave: e.target.value })} /></label>
+            <label>Valor (R$) <input required type="number" min={0} step="0.01" value={pixForm.valor || ''} onChange={(e) => setPixForm({ ...pixForm, valor: Number(e.target.value) || 0 })} /></label>
             <button type="submit">Gerar Pix + QR Code</button>
           </form>
           {qr && <div><img src={qr} alt="QR Code Pix" width={220} /><p><button onClick={() => baixarDataUrl(qr, 'pix-qrcode.png')}>Baixar QR Code (PNG)</button></p></div>}
+          <h3>Contas de recebimento</h3>
+          <p className="muted">Contas dos proprietários para receber o Pix. Cadastre uma vez e use sempre que gerar o Pix.</p>
+          <Tabela linhas={contasRecebimento} colunas={['proprietario_nome', 'rotulo', 'banco', 'agencia', 'conta', 'tipo_conta', 'titular_nome', 'padrao']} vazio="Nenhuma conta cadastrada. Cadastre a conta do proprietário abaixo." />
+          <form onSubmit={salvarConta} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Proprietário <input required placeholder="Nome do proprietário" value={contaForm.proprietario_nome} onChange={(e) => setContaForm({ ...contaForm, proprietario_nome: e.target.value })} /></label>
+            <label>Rótulo da conta <input required placeholder="Ex.: Conta do Claudio — Banco do Brasil" value={contaForm.rotulo} onChange={(e) => setContaForm({ ...contaForm, rotulo: e.target.value })} /></label>
+            <label>Banco <input required placeholder="Nome do banco" value={contaForm.banco} onChange={(e) => setContaForm({ ...contaForm, banco: e.target.value })} /></label>
+            <label>Agência <input required value={contaForm.agencia} onChange={(e) => setContaForm({ ...contaForm, agencia: e.target.value })} /></label>
+            <label>Conta <input required value={contaForm.conta} onChange={(e) => setContaForm({ ...contaForm, conta: e.target.value })} /></label>
+            <label>Tipo da conta
+              <select value={contaForm.tipo_conta} onChange={(e) => setContaForm({ ...contaForm, tipo_conta: e.target.value })}>
+                <option value="corrente">Corrente</option>
+                <option value="poupanca">Poupança</option>
+                <option value="pagamento">Pagamento</option>
+              </select>
+            </label>
+            <label>Titular da conta <input required placeholder="Nome do titular" value={contaForm.titular_nome} onChange={(e) => setContaForm({ ...contaForm, titular_nome: e.target.value })} /></label>
+            <label>Documento do titular <input required placeholder="CPF ou CNPJ" value={contaForm.titular_doc} onChange={(e) => setContaForm({ ...contaForm, titular_doc: e.target.value })} /></label>
+            <label>Tipo da chave Pix
+              <select value={contaForm.tipo_chave_pix} onChange={(e) => setContaForm({ ...contaForm, tipo_chave_pix: e.target.value as TipoChavePix })}>
+                <option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="telefone">Telefone</option><option value="email">E-mail</option><option value="aleatoria">Aleatória</option>
+              </select>
+            </label>
+            <label>Chave Pix <input required placeholder="Chave Pix da conta" value={contaForm.chave_pix} onChange={(e) => setContaForm({ ...contaForm, chave_pix: e.target.value })} /></label>
+            <label>Cidade <input required value={contaForm.cidade} onChange={(e) => setContaForm({ ...contaForm, cidade: e.target.value })} /></label>
+            <label className="check"><input type="checkbox" checked={contaForm.padrao} onChange={(e) => setContaForm({ ...contaForm, padrao: e.target.checked })} /> Conta padrão deste proprietário</label>
+            <button type="submit">Salvar conta</button>
+          </form>
         </section>
       )}
 
-      {aba === 'Chamados' && <section><Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'status']} /><p>A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p></section>}
+      {aba === 'Chamados' && (
+        <section>
+          <h2 className="page-title">Chamados</h2>
+          <p className="muted">A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p>
+          <Tabela
+            linhas={chamados}
+            colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'status']}
+            vazio="Nenhum chamado. Registre uma demanda na aba Demandas."
+            acoes={(c) => c.status === 'fechado' ? null : (
+              <>
+                <button className="btn-sm" onClick={() => { setRespondendo(c); setRespostaTexto(''); setRespostaStatus('em_analise'); setRespostaResponsavel('') }}>Responder</button>
+                <button className="btn-sm btn-danger" onClick={() => void fecharChamado(c)}>Fechar</button>
+              </>
+            )}
+          />
+          {respondendo && (
+            <div className="painel">
+              <h3>Responder — {String(respondendo.protocolo)} — {String(respondendo.titulo)}</h3>
+              <form onSubmit={enviarResposta} style={{ display: 'grid', gap: 8 }}>
+                <label>Resposta <textarea rows={3} required value={respostaTexto} onChange={(e) => setRespostaTexto(e.target.value)} placeholder="O que foi feito ou para quem foi direcionado…" /></label>
+                <label>Novo status
+                  <select value={respostaStatus} onChange={(e) => setRespostaStatus(e.target.value)}>
+                    {STATUS_CHAMADO.map((s) => <option key={s.valor} value={s.valor}>{s.rotulo}</option>)}
+                  </select>
+                </label>
+                <label>Responsabilidade (Lei do Inquilinato, arts. 22/23)
+                  <select value={respostaResponsavel} onChange={(e) => setRespostaResponsavel(e.target.value)}>
+                    <option value="">Manter como está</option>
+                    <option value="locador">Do locador</option>
+                    <option value="locatario">Do inquilino</option>
+                  </select>
+                </label>
+                <div className="acao-linha">
+                  <button type="submit">Enviar resposta</button>
+                  <button type="button" onClick={() => setRespondendo(null)}>Cancelar</button>
+                </div>
+              </form>
+            </div>
+          )}
+        </section>
+      )}
 
       {aba === 'Demandas' && (
         <section>
-          <h3>Demandas — receber, classificar e direcionar</h3>
+          <h2 className="page-title">Demandas</h2>
           <p className="muted">Toda demanda vira um chamado com protocolo. A administração recebe, classifica de quem é a responsabilidade (arts. 22/23 da Lei do Inquilinato) e direciona ao responsável — não orça, não contrata e não gerencia obra, nem para orçamentos.</p>
+          <h3>Registrar demanda</h3>
+          <form onSubmit={registrarDemanda} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Contrato
+              <select required value={novaDemanda.contrato_id} onChange={(e) => setNovaDemanda({ ...novaDemanda, contrato_id: e.target.value })}>
+                <option value="">Escolha o contrato…</option>
+                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+              </select>
+            </label>
+            <label>Tipo
+              <select value={novaDemanda.tipo} onChange={(e) => setNovaDemanda({ ...novaDemanda, tipo: e.target.value })}>
+                {TIPOS_CHAMADO.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
+              </select>
+            </label>
+            <label>Título <input required placeholder="Ex.: Chuveiro sem acabamento no registro" value={novaDemanda.titulo} onChange={(e) => setNovaDemanda({ ...novaDemanda, titulo: e.target.value })} /></label>
+            <label>Descrição <textarea rows={3} required placeholder="O que aconteceu, onde e desde quando…" value={novaDemanda.descricao} onChange={(e) => setNovaDemanda({ ...novaDemanda, descricao: e.target.value })} /></label>
+            <label>Prioridade
+              <select value={novaDemanda.prioridade} onChange={(e) => setNovaDemanda({ ...novaDemanda, prioridade: e.target.value })}>
+                {PRIORIDADES.map((p) => <option key={p.valor} value={p.valor}>{p.rotulo}</option>)}
+              </select>
+            </label>
+            <label>Responsabilidade (Lei do Inquilinato, arts. 22/23)
+              <select value={novaDemanda.responsavel_lei} onChange={(e) => setNovaDemanda({ ...novaDemanda, responsavel_lei: e.target.value })}>
+                <option value="">Ainda vou classificar</option>
+                <option value="locador">Do locador</option>
+                <option value="locatario">Do inquilino</option>
+              </select>
+            </label>
+            <button type="submit">Registrar demanda</button>
+          </form>
           <p>Demandas abertas: <strong>{chamadosAbertos.length}</strong> • Total de demandas: <strong>{chamados.length}</strong></p>
-          <Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'status']} />
+          <Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'status']} vazio="Nenhuma demanda registrada." />
         </section>
       )}
 
       {aba === 'Consumo' && (
         <section>
-          <Tabela linhas={consumo} colunas={['id', 'tipo', 'concessionaria', 'leitura_anterior', 'leitura_atual', 'consumo', 'valor_total', 'vencimento', 'status']} />
+          <h2 className="page-title">Consumo</h2>
+          <p className="muted">Contas de luz, água e gás do imóvel. Registre a conta e lance a cobrança quando for repassar à inquilina.</p>
+          <Tabela
+            linhas={consumo}
+            colunas={['id', 'tipo', 'concessionaria', 'leitura_anterior', 'leitura_atual', 'consumo', 'valor_total', 'vencimento', 'status']}
+            vazio="Nenhuma conta de consumo registrada."
+            acoes={(c) => c.status === 'pendente' && Number(c.valor_total) > 0 && !c.cobranca_id ? (
+              <button className="btn-sm" onClick={() => void lancarCobrancaConsumo(c)}>Lançar cobrança</button>
+            ) : null}
+          />
+          <h3>Registrar conta de consumo</h3>
+          <form onSubmit={registrarContaConsumo} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Contrato
+              <select required value={novaConta.contrato_id} onChange={(e) => setNovaConta({ ...novaConta, contrato_id: e.target.value })}>
+                <option value="">Escolha o contrato…</option>
+                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+              </select>
+            </label>
+            <label>Tipo
+              <select value={novaConta.tipo} onChange={(e) => setNovaConta({ ...novaConta, tipo: e.target.value })}>
+                <option value="luz">Luz</option>
+                <option value="agua">Água</option>
+                <option value="gas">Gás</option>
+                <option value="internet">Internet</option>
+                <option value="telefone">Telefone</option>
+                <option value="outros">Outros</option>
+              </select>
+            </label>
+            <label>Concessionária <input placeholder="Ex.: CPFL, DAE, Comgás" value={novaConta.concessionaria} onChange={(e) => setNovaConta({ ...novaConta, concessionaria: e.target.value })} /></label>
+            <label>Leitura anterior <input type="number" step="0.01" value={novaConta.leitura_anterior || ''} onChange={(e) => setNovaConta({ ...novaConta, leitura_anterior: Number(e.target.value) || 0 })} /></label>
+            <label>Leitura atual <input type="number" step="0.01" value={novaConta.leitura_atual || ''} onChange={(e) => setNovaConta({ ...novaConta, leitura_atual: Number(e.target.value) || 0 })} /></label>
+            <label>Valor total da conta (R$) <input required type="number" min={0} step="0.01" value={novaConta.valor_total || ''} onChange={(e) => setNovaConta({ ...novaConta, valor_total: Number(e.target.value) || 0 })} /></label>
+            <label>Vencimento <input required type="date" value={novaConta.vencimento} onChange={(e) => setNovaConta({ ...novaConta, vencimento: e.target.value })} /></label>
+            <button type="submit">Registrar conta</button>
+          </form>
           <h3>Calculadora proporcional</h3>
           <select value={calc.metodo} onChange={(e) => setCalc({ ...calc, metodo: e.target.value as typeof calc.metodo })}>
             <option value="prorata_dias">Pró-rata por dias de ocupação</option>
@@ -408,24 +1650,37 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Lembretes' && (
         <section>
+          <h2 className="page-title">Lembretes</h2>
           <p>Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong> (começa desligado). Dias antes: {String(config?.dias_antes ?? 5)} • No dia: {config?.enviar_no_dia ? 'sim' : 'não'} • Dias depois: {String(config?.dias_depois ?? 1)}</p>
-          <p>Modelo de e-mail (editável na tabela config_lembretes): assunto e corpo com {'{{inquilino}}'}, {'{{imovel}}'}, {'{{valor}}'}, {'{{vencimento}}'}, {'{{pix}}'}.</p>
-          <p>O disparo real é feito por uma Edge Function / rotina agendada (veja README). Com tudo desligado, nada é enviado.</p>
+          <p className="muted">O envio automático de e-mail ainda não está ativo: falta a rotina no servidor (Edge Function). Nada é enviado sozinho. Os ajustes abaixo valem quando a rotina ficar pronta — e o lembrete só vai para contratos com e-mail da inquilina e lembretes ligados.</p>
+          <h3>Ajustes do lembrete</h3>
+          <form onSubmit={salvarConfigLembretes} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Dias antes do vencimento <input type="number" min={0} step={1} value={configForm.dias_antes} onChange={(e) => setConfigForm({ ...configForm, dias_antes: Number(e.target.value) || 0 })} /></label>
+            <label className="check"><input type="checkbox" checked={configForm.enviar_no_dia} onChange={(e) => setConfigForm({ ...configForm, enviar_no_dia: e.target.checked })} /> Enviar também no dia do vencimento</label>
+            <label>Dias depois do vencimento <input type="number" min={0} step={1} value={configForm.dias_depois} onChange={(e) => setConfigForm({ ...configForm, dias_depois: Number(e.target.value) || 0 })} /></label>
+            <label>Assunto do e-mail <input value={configForm.assunto} onChange={(e) => setConfigForm({ ...configForm, assunto: e.target.value })} /></label>
+            <label>Texto do e-mail <textarea rows={4} value={configForm.corpo} onChange={(e) => setConfigForm({ ...configForm, corpo: e.target.value })} /></label>
+            <p className="muted">Use no texto: {'{{inquilino}}'}, {'{{imovel}}'}, {'{{valor}}'}, {'{{vencimento}}'}, {'{{pix}}'}.</p>
+            <label>Assinatura <input value={configForm.assinatura} onChange={(e) => setConfigForm({ ...configForm, assinatura: e.target.value })} /></label>
+            <button type="submit">Salvar ajustes</button>
+          </form>
         </section>
       )}
 
       {aba === 'Backup & Segurança' && (
         <section>
-          <p><button onClick={exportar}>Exportar backup (JSON + checksum SHA-256)</button></p>
+          <h2 className="page-title">Backup & Segurança</h2>
+          <p><button onClick={() => void exportar()}>Exportar backup (JSON + checksum SHA-256)</button></p>
           <p>Restaurar backup (só o responsável): <input type="file" accept=".json" onChange={restaurar} /></p>
-          <p>Senhas nunca entram no backup. Restauração completa exige service_role — veja README.</p>
+          <p className="muted">Senhas nunca entram no backup. Restauração completa exige service_role — veja README, seção Backup.</p>
         </section>
       )}
 
       {aba === 'Acessos / Convites' && (
         <section>
+          <h2 className="page-title">Acessos / Convites</h2>
           <h3>Gerar convite — a pessoa cria a própria conta</h3>
-          <p>Você não precisa criar a conta de ninguém: gere o código, mande o link, e a pessoa cria e-mail e senha sozinha. O código vale 7 dias e só pode ser usado uma vez.</p>
+          <p className="muted">Você não precisa criar a conta de ninguém: gere o código, mande o link, e a pessoa cria e-mail e senha sozinha. O código vale 7 dias e só pode ser usado uma vez.</p>
           <form onSubmit={gerarConvite} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
             <label>
               Papel
@@ -448,7 +1703,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               Vincular imóvel (locador)
               <select value={novoConvite.imovel_id} onChange={(e) => setNovoConvite({ ...novoConvite, imovel_id: e.target.value })}>
                 <option value="">Sem vínculo</option>
-                {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)}</option>)}
+                {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)} — {rotuloTipoImovel(i.tipo)}</option>)}
               </select>
             </label>
             <button type="submit">Gerar convite</button>
@@ -477,9 +1732,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                     <td>{new Date(cv.expira_em).toLocaleDateString('pt-BR')}</td>
                     <td>{statusConvite(cv)}</td>
                     <td>
-                      <button onClick={() => { copiarTexto(linkConvite(cv.codigo)); setMsg('Link copiado.') }}>Copiar link</button>{' '}
+                      <button className="btn-sm" onClick={() => { copiarTexto(linkConvite(cv.codigo)); setMsg('Link copiado.') }}>Copiar link</button>{' '}
                       <a href={linkEmailConvite(cv)}>Reenviar</a>{' '}
-                      {statusConvite(cv) === 'pendente' && <button onClick={() => void revogar(cv.id)}>Revogar</button>}
+                      {statusConvite(cv) === 'pendente' && <button className="btn-sm btn-danger" onClick={() => void revogar(cv.id)}>Revogar</button>}
                     </td>
                   </tr>
                 ))}
@@ -488,12 +1743,32 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
           )}
           <h3>Acessos já criados</h3>
-          <Tabela linhas={acessos} colunas={['nome', 'email', 'telefone', 'papel', 'responsavel', 'ativo']} />
-          <p>Quem esquecer a senha pede ao responsável, que redefine. O primeiro acesso (Lucas, responsável) é criado no Supabase — depois disso, todo mundo entra por convite.</p>
+          <Tabela
+            linhas={acessos}
+            colunas={['nome', 'email', 'telefone', 'papel', 'responsavel', 'ativo']}
+            vazio="Nenhum acesso além do seu."
+            acoes={(a) => (
+              <>
+                <button className="btn-sm" onClick={() => void redefinirSenhaAcesso(a)}>Redefinir senha</button>
+                <button className="btn-sm btn-danger" disabled={String(a.id) === perfil.id} onClick={() => void alternarAtivoAcesso(a)}>
+                  {a.ativo ? 'Desativar' : 'Reativar'}
+                </button>
+              </>
+            )}
+          />
+          <p className="muted">Quem esquecer a senha pede ao responsável, que envia o e-mail de redefinição pelo botão ao lado do nome. O primeiro acesso (Lucas, responsável) é criado no Supabase — depois disso, todo mundo entra por convite.</p>
         </section>
       )}
 
-      {aba === 'Auditoria' && <section><Tabela linhas={auditoria} colunas={['acao', 'entidade', 'usuario_nome', 'detalhe', 'created_at']} /></section>}
+      {aba === 'Auditoria' && (
+        <section>
+          <h2 className="page-title">Auditoria</h2>
+          <p className="muted">Tudo o que foi feito no sistema, em ordem — criação, baixa, reajuste, convites e mais.</p>
+          <Tabela linhas={auditoria} colunas={['acao', 'entidade', 'usuario_nome', 'detalhe', 'created_at']} vazio="Nenhuma ação registrada ainda." />
+        </section>
+      )}
+      </>
+      )}
     </main>
     </div>
   )

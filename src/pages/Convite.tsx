@@ -63,7 +63,9 @@ export default function Convite() {
   }
 
   useEffect(() => {
-    if (codigoParam) void validar(codigoParam)
+    // Valida o código da URL ou o código salvo (quem voltou após confirmar o e-mail).
+    const inicial = (codigoParam ?? localStorage.getItem(CHAVE_CODIGO_SALVO) ?? '').toUpperCase()
+    if (inicial.length >= 6) void validar(inicial)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codigoParam])
 
@@ -78,10 +80,10 @@ export default function Convite() {
       return
     }
     try {
-      const papel = await resgatarConvite(codigo, nome || data.session.user.email || '', telefone)
+      await resgatarConvite(codigo, nome || data.session.user.email || '', telefone)
       localStorage.removeItem(CHAVE_CODIGO_SALVO)
-      setMsg('Conta criada! Entrando…')
-      navigate(papel === 'admin' ? '/admin' : papel === 'locador' ? '/locador' : '/inquilino')
+      // Recarrega o app para ele buscar o perfil novo e abrir a área certa.
+      window.location.assign('/')
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui concluir o cadastro.')
     }
@@ -141,6 +143,7 @@ export default function Convite() {
             <button type="submit" disabled={carregando}>{carregando ? 'Validando…' : 'Validar código'}</button>
             {erro && <p className="erro">{erro}</p>}
             <div className="auth-links">
+              <a href="/login">Voltar ao login</a>
               <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato (sem criar conta)</a>
             </div>
           </form>
