@@ -57,9 +57,12 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
   ocupação, por leitura do medidor e por rateio (percentual ou partes) —
   com a conta explicada e registrada.
 - **Lembretes por e-mail:** botão liga/desliga geral e por contrato
-  (começa **desligado**), dias antes / no dia / dias depois, e modelo
-  de e-mail padrão editável. O disparo real é feito por Edge Function /
-  rotina agendada (ver abaixo).
+  (começa **desligado**), dias antes / no dia / dias depois, modelo
+  de e-mail editável, prévia do e-mail com fatura, Pix e QR Code,
+  e-mail de teste e histórico de envios. O disparo é feito pela Edge
+  Function `enviar-lembretes` todo dia às 09:00 pelo Vercel Cron
+  (ver abaixo) — para enviar de verdade, falta só a senha de app do
+  Gmail nos secrets da função.
 - **Backup:** exportar JSON com checksum SHA-256 e restaurar com
   conferência de integridade. Senhas e sessões nunca entram no backup.
 - **Auditoria:** trilha das operações sensíveis (criar, gerar Pix,
@@ -105,7 +108,13 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
    upload não funciona — mas a leitura do PDF e a pré-visualização
    do Portal continuam funcionando. Pode rodar mais de uma vez sem
    erro.
-7. Confira que as tabelas foram criadas em **Table Editor** e que o
+7. Repita o passo com `supabase/migrations/0007_agenda.sql` — ela
+   cria as tabelas da agenda (`tarefas_agenda`, `agenda_conclusoes`
+   e `agenda_config`). Sem ela, a aba **Agenda** mostra só os eventos
+   automáticos e avisa que falta rodá-la — concluir, ignorar, adiar
+   e criar tarefas ficam desligados. Pode rodar mais de uma vez sem
+   erro.
+8. Confira que as tabelas foram criadas em **Table Editor** e que o
    RLS está ativado (as policies estão nas migrations).
 
 > Alternativa com CLI: `npm i -g supabase`, `supabase link --project-ref
@@ -227,18 +236,155 @@ automaticamente no cadastro do contrato.
 
 ## Lembretes por e-mail (disparo automático)
 
-O app já tem a configuração (liga/desliga, dias, modelo) e o histórico
-de envios. O disparo em si precisa de uma rotina no servidor, porque o
-navegador não pode enviar e-mail sozinho. Opções:
+Pronto e funcionando — falta só a senha de app do Gmail (passo 1
+abaixo). O navegador não envia e-mail sozinho, por isso o disparo
+vive no servidor:
 
-- **Supabase Edge Function + pg_cron (recomendado):** uma função que
-  roda todo dia às 09:00, lê as cobranças, cria os envios do dia e
-  dispara pelo Resend/Gmail. As tabelas `config_lembretes` e
-  `envios_lembrete` já estão prontas para isso.
-- **Vercel Cron:** uma rota `/api/lembretes` chamada todo dia pelo
-  agendador da Vercel (plano pago para cron diário).
+- **Rotina:** Edge Function `supabase/functions/enviar-lembretes`,
+  todo dia às **09:00** (horário de Brasília) pelo Vercel Cron
+  (`api/cron-lembretes.ts`, agendado em `vercel.json` — `0 12 * * *`
+  UTC, que é 09:00 em Brasília).
+- **Controle:** na aba **Lembretes**, interruptor geral (começa
+  **desligado**) e liga/desliga por contrato. Com o geral ou o do
+  contrato desligado, nada é enviado. O e-mail só vai para contratos
+  com e-mail da inquilina cadastrado — sem e-mail, fica registrado
+  como "ignorado" no histórico, com o motivo.
+- **Momentos:** dias antes do vencimento, no dia e dias depois, tudo
+  configurável; modelo de e-mail (assunto, texto, assinatura)
+  editável, com `{{inquilino}}`, `{{imovel}}`, `{{valor}}`,
+  `{{vencimento}}` e `{{pix}}`.
+- **Fatura no e-mail:** aluguel, condomínio, IPTU e outros da
+  competência juntos, total a pagar, Pix copia e cola, QR Code do Pix
+  como imagem dentro do e-mail e link do Portal do Inquilino com o
+  código do contrato.
+- **Sem duplicar:** a função confere `envios_lembrete` antes de
+  enviar (cobrança + momento); rodar 2x no mesmo dia não reenvia
+  nada. Um e-mail só por contrato + competência por dia.
+- **Prévia e teste:** na aba Lembretes, veja o e-mail exatamente
+  como a inquilina vai receber (com uma cobrança pendente real, ou
+  dados de exemplo se não houver nenhuma) e mande um e-mail de teste
+  para adm.lucasimoveisx@gmail.com. O botão "Enviar lembretes de
+  hoje" dispara a rotina do dia na hora, sem esperar as 09:00.
+- **Histórico:** a aba Lembretes mostra data, para quem, momento,
+  status (enviado/erro/ignorado) e o erro, quando houver.
 
-Com o geral ou o do contrato desligado, nada é enviado.
+### Para ligar (só o Lucas faz)
+
+1. **Criar a senha de app do Gmail** (a senha normal não serve para
+   isso): entre na Conta Google do adm.lucasimoveisx@gmail.com →
+   **Segurança** → ative a **verificação em duas etapas** (se ainda
+   não estiver ativa) → **Senhas de app** → crie uma com o nome
+   "Lucas Admin" → copie o código de 16 caracteres. Guarde esse
+   código só para o passo 2 — nunca cole ele em chat, arquivo ou
+   código.
+2. **Configurar os secrets no Supabase** (Dashboard → projeto
+   lucas-imoveis-admin → **Edge Functions** → **Secrets**):
+   - `GMAIL_USER` = adm.lucasimoveisx@gmail.com
+   - `GMAIL_APP_PASSWORD` = o código de 16 caracteres do passo 1
+   - `CRON_SECRET` = uma senha longa inventada por você (o mesmo
+     valor vai para a Vercel no passo 3)
+3. **Configurar o segredo na Vercel** (Dashboard → projeto
+   lucas-admin → **Settings** → **Environment Variables**):
+   `CRON_SECRET` com o mesmo valor do passo 2. Sem ele, o
+   agendamento não dispara.
+4. **Publicar a função** (só precisa uma vez): no Supabase
+   Dashboard → **Edge Functions** → **Deploy** da pasta
+   `supabase/functions/enviar-lembretes` (ou `supabase functions
+   deploy enviar-lembretes` no terminal). O deploy do site na Vercel
+   publica sozinho o `api/cron-lembretes.ts` junto com o resto.
+5. **Testar:** no painel, aba **Lembretes** → "Enviar e-mail de
+   teste para mim" → confira a caixa de entrada do
+   adm.lucasimoveisx@gmail.com (e o spam). Se chegar certo, ligue o
+   interruptor geral.
+
+Sem a senha de app (passo 1), a função devolve erro claro e não
+envia nada — nada é enviado "meio" funcionando.
+
+### Alternativa ao Vercel Cron (pg_cron)
+
+Se preferir agendar direto no banco, dá para usar o pg_cron com
+pg_net (no Supabase: Database → Extensions → habilitar `pg_cron` e
+`pg_net`):
+
+```sql
+select cron.schedule(
+  'lembretes-diarios-09h',
+  '0 12 * * *',
+  $$
+  select net.http_post(
+    url := 'https://vpxmrbchiifhdthhgydj.supabase.co/functions/v1/enviar-lembretes',
+    headers := '{"Content-Type": "application/json", "apikey": "<ANON_KEY>", "x-cron-secret": "<CRON_SECRET>"}'::jsonb,
+    body := '{}'::jsonb
+  );
+  $$
+);
+```
+
+O Vercel Cron foi o escolhido porque não precisa de SQL no banco e
+o plano gratuito da Vercel permite 1 agendamento por dia — exatamente
+o que a rotina precisa.
+
+## WhatsApp (semi-automático — sem API oficial)
+
+Não há integração com a API do WhatsApp Business (fica para o
+futuro). O que existe é o caminho manual, mas pronto:
+
+- Em cada item de cobrança/lembrete da **Agenda** e em cada cobrança
+  pendente do **Financeiro**, o botão **Copiar mensagem do WhatsApp**
+  monta o texto pronto — saudação, nome da inquilina, imóvel, valor,
+  vencimento, Pix copia e cola e link do Portal (com o código de
+  acesso) — usando o mesmo modelo dos lembretes (`config_lembretes`,
+  com os placeholders `{{inquilino}}`, `{{imovel}}`, `{{valor}}`,
+  `{{vencimento}}`, `{{pix}}`). A mensagem aparece para conferir
+  antes, e um toque copia para a área de transferência.
+- Depois de colar e enviar na conversa, o botão **Registrar envio
+  pelo WhatsApp** grava o envio em `envios_lembrete` com
+  `canal = 'whatsapp'`, o momento correspondente
+  (antes/dia/depois/manual) e status `enviado`.
+- A rotina de e-mail confere `envios_lembrete` por cobrança + momento
+  + status `enviado` **sem filtrar por canal**: um lembrete enviado
+  por WhatsApp não gera um e-mail duplicado no mesmo momento (e
+  vice-versa). A coluna `canal` (migration 0007, default `'email'`)
+  não quebra os inserts da rotina de e-mail.
+
+## Agenda (calendário automático)
+
+A aba **Agenda** mostra, dia a dia, tudo que o administrador precisa
+fazer — sem ele precisar cadastrar nada. Os eventos nascem das regras
+do ciclo mensal e dos dados que já existem:
+
+- **Cobrança:** enviar a cobrança (5 dias úteis antes do vencimento),
+  dia do vencimento, tolerância (1 dia) e atraso (a partir do dia 14,
+  com multa de 10%, juros de 1%/mês e IPCA).
+- **Ciclo mensal:** dia 1º pedir demonstrativos de condomínio/IPTU aos
+  proprietários; dias 1–2 gerar as cobranças; 5º dia útil após o
+  vencimento enviar o demonstrativo ao proprietário. IPTU só de
+  fevereiro a novembro — janeiro e dezembro não têm parcela.
+- **Contrato:** entrega de chaves, fim do prazo de contestação do laudo
+  (5 dias corridos), reajuste anual pelo índice, aviso de 30 dias e fim
+  da vigência.
+- **Chamado aberto** (com o responsável pela lei — locador ou
+  locatário) e **lembrete de e-mail** (antes, no dia e depois do
+  vencimento, conforme a aba Lembretes).
+
+Cada item abre os detalhes com a instrução passo a passo e o atalho
+para a tela relacionada. A Visão Geral mostra o resumo ("Hoje na
+agenda").
+
+**Tudo é controlável pelo Lucas — nada travado:**
+
+- Tarefas manuais: criar, editar, excluir, concluir e adiar.
+- Eventos automáticos: marcar como feito, ignorar e adiar (a regra
+  continua existindo; só some das pendentes).
+- Interruptores por categoria ("O que aparece na agenda"): desligar
+  uma categoria esconde os avisos dela sem apagar nada.
+- Filtros por categoria e por contrato; lista de concluídas/ignoradas
+  com "Voltar para as pendentes".
+
+Tabelas (migration 0007, só admin vê): `tarefas_agenda`,
+`agenda_conclusoes` (feito/ignorado/adiado por chave estável do
+evento) e `agenda_config` (categorias desligadas). Sem a migration, a
+aba mostra só os eventos automáticos e avisa que falta rodá-la.
 
 ## Backup e restauração
 
@@ -253,7 +399,7 @@ Com o geral ou o do contrato desligado, nada é enviado.
 ## O que ainda falta (para deixar 100%)
 
 - [ ] Criar o projeto Supabase do Lucas e rodar as migrations
-      (0001 a 0005).
+      (0001 a 0005 e 0007).
 - [ ] Criar só a primeira conta (Lucas, responsável) — o resto
       entra por convite (passo 9).
 - [ ] Testar o Portal do Inquilino anônimo com um contrato real:
@@ -263,7 +409,8 @@ Com o geral ou o do contrato desligado, nada é enviado.
       o bloqueio após 5 tentativas erradas é local ao navegador
       (trocar de navegador ou limpar os dados zera o contador) —
       não trate o código como senha forte.
-- [ ] Edge Function de lembretes por e-mail (rotina diária).
+- [x] Edge Function de lembretes por e-mail (rotina diária).
+      Falta só a senha de app do Gmail (ver seção Lembretes).
 - [ ] Envio automático do convite por e-mail (hoje é copiar o link
       ou abrir o e-mail pelo botão Reenviar — precisa de Edge
       Function com Resend/Gmail para disparar sozinho).
