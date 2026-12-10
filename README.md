@@ -77,6 +77,12 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
    opcionais vagas e quartos. Pode rodar mais de uma vez sem erro.
    O sistema funciona mesmo antes dela: o cadastro de imóvel salva
    sem os campos novos e avisa na tela.
+5. Repita o passo com `supabase/migrations/0004_portal_anonimo.sql` —
+   ela cria a função `consultar_portal`, que faz o Portal do
+   Inquilino funcionar sem login: valida o código do contrato e
+   devolve só os dados daquele contrato (cobranças, Pix e chamados).
+   Sem ela, o Portal sempre responde "Código inválido". Pode rodar
+   mais de uma vez sem erro.
 5. Confira que as tabelas foram criadas em **Table Editor** e que o
    RLS está ativado (as policies estão nas migrations).
 
@@ -218,9 +224,16 @@ Com o geral ou o do contrato desligado, nada é enviado.
 ## O que ainda falta (para deixar 100%)
 
 - [ ] Criar o projeto Supabase do Lucas e rodar as migrations
-      (0001 e 0002).
+      (0001 a 0004).
 - [ ] Criar só a primeira conta (Lucas, responsável) — o resto
       entra por convite (passo 9).
+- [ ] Testar o Portal do Inquilino anônimo com um contrato real:
+      digitar o código de 6 caracteres e conferir cobranças, Pix/QR
+      e chamados — e conferir que ele NÃO mostra proprietário, taxa
+      ou repasses. Limitação conhecida: o código tem 6 caracteres e
+      o bloqueio após 5 tentativas erradas é local ao navegador
+      (trocar de navegador ou limpar os dados zera o contador) —
+      não trate o código como senha forte.
 - [ ] Edge Function de lembretes por e-mail (rotina diária).
 - [ ] Envio automático do convite por e-mail (hoje é copiar o link
       ou abrir o e-mail pelo botão Reenviar — precisa de Edge
