@@ -2,6 +2,14 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import { gerarPixCopiaCola, normalizarChavePix, type TipoChavePix } from '../lib/pix'
 import { qrCodePix, baixarDataUrl } from '../lib/qrcode'
+import { montarEmailPreview, type DadosEmailPreview } from '../lib/emailLembrete'
+import {
+  montarMensagemWhatsApp,
+  copiarParaAreaTransferencia,
+  registrarEnvioWhatsApp,
+  jaEnviado,
+  momentoHoje,
+} from '../lib/whatsapp'
 import { prorataDias, porLeitura, porRateio, valorMensalComProrata, taxaAdministracao, encargosAtraso } from '../lib/proporcional'
 import { exportarBackup, validarBackup, baixarJson, type BackupFile } from '../lib/backup'
 import { registrarAuditoria } from '../lib/auditoria'
@@ -41,9 +49,16 @@ import {
   type AnexoContrato,
   type TipoAnexo,
 } from '../lib/anexos'
+import Agenda from './Agenda'
+import {
+  gerarEventosAutomaticos,
+  tarefaParaEvento,
+  aplicarEstado,
+  filtrarCategorias,
+} from '../lib/agenda'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Imóveis', 'Contratos', 'Anexos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
+const ABAS = ['Visão Geral', 'Agenda', 'Imóveis', 'Contratos', 'Anexos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
 
 // Rótulo curto das abas no celular (<640px): só a primeira palavra.
 const ROTULO_CURTO: Record<string, string> = {
@@ -126,6 +141,9 @@ const ROTULO_COLUNA: Record<string, string> = {
   tipo_documento: 'Documento',
   nome_arquivo: 'Arquivo',
   tamanho_bytes: 'Tamanho',
+  momento: 'Momento',
+  destinatario: 'Para',
+  erro: 'Erro',
 }
 
 const ROTULO_TIPO_GERAL: Record<string, string> = {
@@ -171,6 +189,17 @@ const ROTULO_STATUS: Record<string, string> = {
   fechado: 'Fechado',
   rateada: 'Rateada',
   paga: 'Paga',
+  enviado: 'Enviado',
+  erro: 'Erro',
+  ignorado: 'Ignorado',
+}
+
+const ROTULO_MOMENTO: Record<string, string> = {
+  antes: 'Antes do vencimento',
+  dia: 'No dia do vencimento',
+  depois: 'Depois do vencimento',
+  manual: 'Manual (hoje)',
+  teste: 'Teste',
 }
 
 const COLUNAS_VALOR = new Set(['aluguel', 'condominio', 'iptu_mensal', 'valor', 'valor_total', 'bruto', 'taxa_valor', 'liquido', 'caucao_valor'])
@@ -186,6 +215,7 @@ function formatarCelula(coluna: string, valor: unknown): string {
   if (coluna === 'tipo') return ROTULO_TIPO_GERAL[String(valor)] ?? String(valor)
   if (coluna === 'garantia') return ROTULO_GARANTIA[String(valor)] ?? String(valor)
   if (coluna === 'status') return ROTULO_STATUS[String(valor)] ?? String(valor)
+  if (coluna === 'momento') return ROTULO_MOMENTO[String(valor)] ?? String(valor)
   if (coluna === 'papel') return ROTULO_PAPEL[String(valor) as Papel] ?? String(valor)
   if (coluna === 'responsavel_lei') return valor === 'locador' ? 'Locador' : valor === 'locatario' ? 'Inquilino(a)' : 'A classificar'
   if (coluna === 'contrato_id') {
@@ -347,17 +377,24 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [convites, setConvites] = useState<Convite[]>([])
   const [auditoria, setAuditoria] = useState<Row[]>([])
   const [config, setConfig] = useState<Row | null>(null)
+  const [historicoEnvios, setHistoricoEnvios] = useState<Row[]>([])
   const [contasRecebimento, setContasRecebimento] = useState<Row[]>([])
   const [repasses, setRepasses] = useState<Row[]>([])
   const [msg, setMsg] = useState('')
   const [erro, setErro] = useState('')
   const [qr, setQr] = useState('')
   const [carregandoInicial, setCarregandoInicial] = useState(true)
+  // Agenda (migration 0007): tarefas manuais, estado dos eventos
+  // automáticos (feito/ignorado/adiado) e interruptores de categoria.
+  const [tarefasAgenda, setTarefasAgenda] = useState<Row[]>([])
+  const [conclusoesAgenda, setConclusoesAgenda] = useState<Row[]>([])
+  const [agendaConfig, setAgendaConfig] = useState<Row | null>(null)
+  const [agendaPronta, setAgendaPronta] = useState(false)
 
   function limparMensagens() { setMsg(''); setErro('') }
 
   async function carregar() {
-    const [i, c, co, b, ch, cs, au, cfg, cr, rp] = await Promise.all([
+    const [i, c, co, b, ch, cs, au, cfg, cr, rp, ev] = await Promise.all([
       supabase.from('imoveis').select('*').order('id'),
       supabase.from('contratos').select('*').order('id'),
       supabase.from('cobrancas').select('*').order('vencimento'),
@@ -368,6 +405,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       supabase.from('config_lembretes').select('*').limit(1).single(),
       supabase.from('contas_recebimento').select('*').order('id'),
       supabase.from('repasses').select('*').order('competencia', { ascending: false }),
+      supabase.from('envios_lembrete').select('*').order('id', { ascending: false }).limit(100),
     ])
     // Perfis com último acesso (migration 0005); sem ela, busca sem a coluna.
     let perfis = await supabase.from('profiles').select('id,nome,email,telefone,papel,responsavel,ativo,ultimo_acesso')
@@ -381,11 +419,28 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setAcessos((a.data ?? []) as Row[]); setAuditoria((au.data ?? []) as Row[])
     setConfig((cfg.data ?? null) as Row | null)
     setContasRecebimento((cr.data ?? []) as Row[]); setRepasses((rp.data ?? []) as Row[])
+    setHistoricoEnvios((ev.data ?? []) as Row[])
     // Se alguma lista não carregou, avisa — antes a tela só mostrava zeros.
     // (A falta de linha em config_lembretes é normal no começo e não conta aqui.)
-    const falhas = [i, c, co, b, ch, cs, a, au, cr, rp].filter((r) => r.error)
+    const falhas = [i, c, co, b, ch, cs, a, au, cr, rp, ev].filter((r) => r.error)
     if (falhas.length) setErro('Não consegui carregar os dados do banco. Verifique a internet e recarregue a página.')
     void carregarAnexos()
+    // Agenda (migration 0007): sem as tabelas, a aba mostra só os eventos
+    // automáticos e desliga concluir/ignorar/adiar e as tarefas manuais.
+    try {
+      const [tg, cn, cfgA] = await Promise.all([
+        supabase.from('tarefas_agenda').select('*').order('data'),
+        supabase.from('agenda_conclusoes').select('*'),
+        supabase.from('agenda_config').select('*').limit(1).single(),
+      ])
+      if (tg.error || cn.error) throw new Error('tabelas da agenda ausentes')
+      setTarefasAgenda((tg.data ?? []) as Row[])
+      setConclusoesAgenda((cn.data ?? []) as Row[])
+      setAgendaConfig((cfgA.data ?? null) as Row | null)
+      setAgendaPronta(true)
+    } catch {
+      setTarefasAgenda([]); setConclusoesAgenda([]); setAgendaConfig(null); setAgendaPronta(false)
+    }
     try {
       setConvites(await listarConvites())
     } catch {
@@ -696,6 +751,61 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     await registrarAuditoria('cancelar', 'cobrancas', Number(c.id), String(c.descricao))
     setMsg('Cobrança cancelada.')
     carregar()
+  }
+
+  // --- WhatsApp semi-automático (sem API) na lista de cobranças ---
+  // Copia a mensagem pronta (mesmo modelo dos lembretes) e, depois que o
+  // Lucas envia na conversa, registra o envio para não duplicar o e-mail.
+  const [whatsPreview, setWhatsPreview] = useState('')
+  function dadosWhatsAppCobranca(c: Row) {
+    const contrato = contratos.find((ct) => Number(ct.id) === Number(c.contrato_id))
+    const imovel = contrato ? imoveis.find((i) => Number(i.id) === Number(contrato.imovel_id)) : undefined
+    const pix = boletos
+      .filter((b) => Number(b.cobranca_id) === Number(c.id) && String(b.pix_copia_cola ?? '').trim())
+      .map((b) => ({ descricao: String(c.descricao ?? 'Cobrança'), valor: Number(c.valor ?? 0), copiaCola: String(b.pix_copia_cola) }))
+    return { contrato, imovel, pix }
+  }
+  async function copiarWhatsAppCobranca(c: Row) {
+    limparMensagens()
+    const { contrato, imovel, pix } = dadosWhatsAppCobranca(c)
+    if (!contrato) return setErro('Não achei o contrato desta cobrança.')
+    const texto = montarMensagemWhatsApp({
+      inquilino: String(contrato.inquilino_nome ?? ''),
+      imovel: String(imovel?.titulo ?? 'Imóvel'),
+      valorTotal: Number(c.valor ?? 0),
+      vencimento: String(c.vencimento ?? '').slice(0, 10),
+      pix,
+      codigoPortal: String(contrato.codigo_portal ?? '') || undefined,
+      modeloCorpo: String(config?.corpo ?? ''),
+      assinatura: String(config?.assinatura ?? ''),
+    })
+    setWhatsPreview(texto)
+    const ok = await copiarParaAreaTransferencia(texto)
+    if (ok) setMsg(`Mensagem do WhatsApp copiada para ${String(contrato.inquilino_nome)}. Cole na conversa e envie.`)
+    else setErro('Não consegui copiar automaticamente — o texto está abaixo, copie manualmente.')
+  }
+  async function registrarWhatsAppCobranca(c: Row) {
+    limparMensagens()
+    const contrato = contratos.find((ct) => Number(ct.id) === Number(c.contrato_id))
+    if (!contrato) return setErro('Não achei o contrato desta cobrança.')
+    const momento = momentoHoje(String(c.vencimento ?? ''), config, hoje)
+    const erro = await registrarEnvioWhatsApp({
+      cobrancaId: Number(c.id),
+      contratoId: Number(contrato.id),
+      destinatario: String(contrato.inquilino_nome ?? ''),
+      momento,
+    })
+    if (erro) return setErro(erro)
+    setMsg(`Envio pelo WhatsApp registrado (${ROTULO_MOMENTO[momento]}). O e-mail automático não vai duplicar este lembrete.`)
+    carregar()
+  }
+  /** Já existe envio registrado (e-mail ou WhatsApp) para este grupo de cobranças + momento de hoje? */
+  function envioWhatsAppDoGrupo(c: Row): Row | undefined {
+    const momento = momentoHoje(String(c.vencimento ?? ''), config, hoje)
+    const grupo = cobrancas.filter(
+      (x) => Number(x.contrato_id) === Number(c.contrato_id) && String(x.competencia) === String(c.competencia) && String(x.vencimento) === String(c.vencimento),
+    )
+    return grupo.map((x) => jaEnviado(historicoEnvios, Number(x.id), momento)).find(Boolean)
   }
 
   // --- Cobrança avulsa (condomínio, IPTU avulso, consumo, outros) ---
@@ -1325,8 +1435,205 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       : await supabase.from('config_lembretes').insert(dados)
     if (error) return setErro(erroAmigavel(error, 'Não consegui salvar os ajustes de lembrete.'))
     await registrarAuditoria('configurar', 'config_lembretes', undefined, 'Ajustes de lembrete')
-    setMsg('Ajustes de lembrete salvos. O envio automático continua desligado até a rotina do servidor ficar pronta.')
+    setMsg(config?.geral_ativo
+      ? 'Ajustes de lembrete salvos. O envio automático está LIGADO e passa a usar estes ajustes a partir de amanhã às 09:00.'
+      : 'Ajustes de lembrete salvos. O envio automático continua DESLIGADO — ligue o interruptor acima quando quiser começar a enviar.')
     carregar()
+  }
+
+  // --- Lembretes: envio de verdade (Edge Function enviar-lembretes) ---
+  const [previewCobrancaId, setPreviewCobrancaId] = useState('')
+  const [lembreteQr, setLembreteQr] = useState('')
+  const [enviandoTeste, setEnviandoTeste] = useState(false)
+  const [enviandoManual, setEnviandoManual] = useState(false)
+  const [alternandoGeral, setAlternandoGeral] = useState(false)
+
+  // Contratos com lembretes ligados mas sem e-mail: o lembrete fica
+  // como "ignorado" no histórico — avisar antes, não depois.
+  const contratosSemEmail = contratos.filter(
+    (c) => c.lembretes_ativos === true && !String(c.inquilino_email ?? '').trim(),
+  )
+
+  // Prévia: uma cobrança pendente real; sem nenhuma, dados de exemplo.
+  const cobrancasPendentes = cobrancas
+    .filter((c) => c.status === 'pendente')
+    .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
+  const previewCobranca = cobrancasPendentes.find((c) => String(c.id) === previewCobrancaId)
+    ?? cobrancasPendentes[0]
+  const lembreteContrato = previewCobranca
+    ? contratos.find((c) => Number(c.id) === Number(previewCobranca.contrato_id))
+    : undefined
+  const lembreteImovel = lembreteContrato
+    ? imoveis.find((i) => Number(i.id) === Number(lembreteContrato.imovel_id))
+    : undefined
+  const previewItens = previewCobranca
+    ? cobrancas.filter((c) =>
+      Number(c.contrato_id) === Number(previewCobranca.contrato_id)
+      && String(c.competencia) === String(previewCobranca.competencia)
+      && c.status !== 'cancelado')
+    : []
+  const previewTotal = previewItens
+    .filter((c) => c.status !== 'pago')
+    .reduce((s, c) => s + Number(c.valor), 0)
+  const previewBoleto = previewCobranca
+    ? boletos.find((b) => Number(b.cobranca_id) === Number(previewCobranca.id) && b.pix_copia_cola)
+      ?? boletos.find((b) => previewItens.some((i) => Number(i.id) === Number(b.cobranca_id)) && b.pix_copia_cola)
+    : undefined
+  const previewPix = previewBoleto ? String(previewBoleto.pix_copia_cola ?? '') || null : null
+
+  useEffect(() => {
+    let vivo = true
+    if (!previewPix) { setLembreteQr(''); return }
+    qrCodePix(previewPix)
+      .then((u) => { if (vivo) setLembreteQr(u) })
+      .catch(() => { if (vivo) setLembreteQr('') })
+    return () => { vivo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewPix])
+
+  const previewExemplo = !previewCobranca
+  const vencExemplo = somarDias(hojeISO(), 5)
+  const dadosPreview: DadosEmailPreview = previewCobranca
+    ? {
+      inquilino: String(lembreteContrato?.inquilino_nome ?? 'Inquilino(a)'),
+      imovel: String(lembreteImovel?.titulo ?? 'Imóvel'),
+      competencia: String(previewCobranca.competencia),
+      vencimento: String(previewCobranca.vencimento),
+      itens: previewItens.map((c) => ({
+        tipo: String(c.tipo), descricao: String(c.descricao),
+        valor: Number(c.valor), status: String(c.status),
+      })),
+      totalAPagar: previewTotal,
+      pix: previewPix,
+      qrDataUrl: lembreteQr || null,
+      codigoPortal: lembreteContrato ? String(lembreteContrato.codigo_portal ?? '') || null : null,
+    }
+    : {
+      inquilino: 'Maria da Silva (exemplo)',
+      imovel: 'Ap. 307 — Residencial Algodoeiro (exemplo)',
+      competencia: '2027-01',
+      vencimento: vencExemplo,
+      itens: [
+        { tipo: 'aluguel', descricao: 'Aluguel mensal', valor: 1820, status: 'pendente' },
+        { tipo: 'condominio', descricao: 'Condomínio ordinário', valor: 420, status: 'pendente' },
+      ],
+      totalAPagar: 2240,
+      pix: null,
+      qrDataUrl: null,
+      codigoPortal: 'ABC123',
+    }
+  const emailPreview = montarEmailPreview(
+    { assunto: configForm.assunto, corpo: configForm.corpo, assinatura: configForm.assinatura },
+    dadosPreview,
+  )
+
+  async function alternarGeral() {
+    limparMensagens()
+    setAlternandoGeral(true)
+    try {
+      const ligar = !(config?.geral_ativo === true)
+      if (config?.id) {
+        const { error } = await supabase.from('config_lembretes')
+          .update({ geral_ativo: ligar }).eq('id', Number(config.id))
+        if (error) throw error
+      } else {
+        const { error } = await supabase.from('config_lembretes').insert({
+          geral_ativo: ligar,
+          dias_antes: configForm.dias_antes,
+          enviar_no_dia: configForm.enviar_no_dia,
+          dias_depois: configForm.dias_depois,
+          assunto: configForm.assunto.trim(),
+          corpo: configForm.corpo.trim(),
+          assinatura: configForm.assinatura.trim(),
+        })
+        if (error) throw error
+      }
+      await registrarAuditoria('configurar', 'config_lembretes', undefined,
+        ligar ? 'Envio automático geral LIGADO' : 'Envio automático geral DESLIGADO')
+      setMsg(ligar
+        ? 'Envio automático geral LIGADO. Os lembretes passam a sair todo dia às 09:00 para os contratos com lembretes ligados e e-mail cadastrado.'
+        : 'Envio automático geral DESLIGADO. Nada mais é enviado sozinho.')
+      await carregar()
+    } catch (err) {
+      setErro(erroAmigavel(err, 'Não consegui mudar o envio geral.'))
+    } finally {
+      setAlternandoGeral(false)
+    }
+  }
+
+  /** Erro que a própria função devolveu (ex.: falta a senha de app). */
+  async function mensagemErroFuncao(err: unknown): Promise<string | null> {
+    const ctx = (err as { context?: unknown })?.context
+    if (ctx && typeof ctx === 'object' && 'json' in ctx
+      && typeof (ctx as { json: unknown }).json === 'function') {
+      try {
+        const corpo = await (ctx as Response).json() as { erro?: unknown }
+        if (typeof corpo?.erro === 'string' && corpo.erro) return corpo.erro
+      } catch { return null }
+    }
+    return null
+  }
+
+  function erroFuncaoNaoPublicada(err: unknown): string {
+    const m = textoErro(err)
+    if (/not found|404|Failed to fetch|NetworkError|network/i.test(m)) {
+      return 'A função de envio ainda não foi publicada no Supabase. Publique a Edge Function enviar-lembretes (veja README, seção Lembretes) e tente de novo.'
+    }
+    return erroAmigavel(err, 'Não consegui falar com a função de envio.')
+  }
+
+  async function enviarTeste() {
+    limparMensagens()
+    setEnviandoTeste(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('enviar-lembretes', {
+        body: {
+          teste: true,
+          destinatario: 'adm.lucasimoveisx@gmail.com',
+          cobranca_id: previewCobranca ? Number(previewCobranca.id) : undefined,
+        },
+      })
+      if (error) throw error
+      const r = data as { ok?: boolean; erro?: string; para?: string } | null
+      if (!r?.ok) throw new Error(r?.erro ?? 'A função respondeu sem confirmar o envio.')
+      setMsg(`E-mail de teste enviado para ${r.para ?? 'adm.lucasimoveisx@gmail.com'}. Confira a caixa de entrada (e o spam).`)
+      await registrarAuditoria('enviar_lembrete', 'envios_lembrete', undefined, 'E-mail de teste')
+      await carregar()
+    } catch (err) {
+      setErro((await mensagemErroFuncao(err)) ?? erroFuncaoNaoPublicada(err))
+    } finally {
+      setEnviandoTeste(false)
+    }
+  }
+
+  async function enviarManual() {
+    limparMensagens()
+    if (!config?.geral_ativo) {
+      setErro('O envio geral está desligado. Ligue o interruptor acima para enviar os lembretes de hoje.')
+      return
+    }
+    setEnviandoManual(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('enviar-lembretes', {
+        body: { manual: true },
+      })
+      if (error) throw error
+      const r = data as {
+        ok?: boolean; erro?: string; enviados?: number; erros?: number;
+        ignorados?: number; motivo?: string;
+      } | null
+      if (!r?.ok) throw new Error(r?.erro ?? 'A função respondeu sem confirmar.')
+      if (r.motivo) setMsg(`Nada enviado: ${r.motivo}`)
+      else {
+        setMsg(`Lembretes de hoje: ${r.enviados ?? 0} enviado(s), ${r.erros ?? 0} com erro, ${r.ignorados ?? 0} ignorado(s). Confira o histórico abaixo.`)
+      }
+      await registrarAuditoria('enviar_lembrete', 'envios_lembrete', undefined, 'Envio manual dos lembretes de hoje')
+      await carregar()
+    } catch (err) {
+      setErro((await mensagemErroFuncao(err)) ?? erroFuncaoNaoPublicada(err))
+    } finally {
+      setEnviandoManual(false)
+    }
   }
 
   async function exportar() {
@@ -1368,6 +1675,25 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const consumoPendente = consumo.filter((c) => c.status === 'pendente')
   const hoje = hojeISO()
   const mesNome = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+  // --- Agenda: eventos automáticos + tarefas manuais (60 dias atrás a
+  // 180 dias à frente). "Feito/ignorado" some das pendentes; "adiado"
+  // muda a data; categorias desligadas somem da lista (nada é apagado).
+  const eventosAgendaBrutos = [
+    ...gerarEventosAutomaticos(
+      { imoveis, contratos, cobrancas, chamados, boletos, configLembretes: config },
+      somarDias(hoje, -60),
+      somarDias(hoje, 180),
+    ),
+    ...tarefasAgenda.map((t) => tarefaParaEvento(t, imoveis, contratos)),
+  ].sort((a, b) => a.data.localeCompare(b.data) || a.titulo.localeCompare(b.titulo))
+  const tarefasAgendaConcluidas = new Set(tarefasAgenda.filter((t) => t.concluida).map((t) => Number(t.id)))
+  const eventosAgendaAposEstado = aplicarEstado(eventosAgendaBrutos, conclusoesAgenda, tarefasAgendaConcluidas)
+  const idsAgendaAposEstado = new Set(eventosAgendaAposEstado.map((e) => e.id))
+  const eventosAgendaResolvidos = eventosAgendaBrutos.filter((e) => !idsAgendaAposEstado.has(e.id))
+  const categoriasAgendaDesligadas = (agendaConfig?.categorias_desligadas as string[] | null) ?? []
+  const eventosAgendaPendentes = filtrarCategorias(eventosAgendaAposEstado, categoriasAgendaDesligadas)
+  const agendaHoje = eventosAgendaPendentes.filter((e) => e.data === hoje).length
+  const agendaAtrasadas = eventosAgendaPendentes.filter((e) => e.data < hoje).length
   const proximosVencimentos = cobrancas
     .filter((c) => c.status === 'pendente')
     .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
@@ -1442,6 +1768,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div className="mini-stat"><p className="mini-value">{cobrancas.filter((c) => c.status === 'pendente').length}</p><p className="mini-label">Cobranças pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
           </div>
+          <section>
+            <h3>Hoje na agenda</h3>
+            <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
+            <p><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
+          </section>
           {grafico.length > 0 && (
             <section>
               <h3>Previsto × Recebido</h3>
@@ -1495,6 +1826,23 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </section>
           </div>
         </div>
+      )}
+
+      {aba === 'Agenda' && (
+        <Agenda
+          perfil={perfil}
+          eventos={eventosAgendaPendentes}
+          resolvidos={eventosAgendaResolvidos}
+          tarefas={tarefasAgenda}
+          contratos={contratos}
+          agendaPronta={agendaPronta}
+          agendaConfig={agendaConfig}
+          categoriasDesligadas={categoriasAgendaDesligadas}
+          configLembretes={config}
+          historicoEnvios={historicoEnvios}
+          onRecarregar={() => void carregar()}
+          onIrParaAba={(a) => setAba(a as (typeof ABAS)[number])}
+        />
       )}
 
       {aba === 'Imóveis' && (
@@ -1757,10 +2105,24 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             acoes={(c) => c.status === 'pendente' ? (
               <>
                 <button className="btn-sm btn-gold" onClick={() => { setBaixando(c); setBaixaData(hojeISO()); setBaixaForma('pix') }}>Dar baixa</button>
+                <button className="btn-sm" onClick={() => void copiarWhatsAppCobranca(c)}>Copiar WhatsApp</button>
+                {envioWhatsAppDoGrupo(c) ? (
+                  <span className="muted">✓ Lembrete enviado</span>
+                ) : (
+                  <button className="btn-sm" onClick={() => void registrarWhatsAppCobranca(c)}>Registrar envio WhatsApp</button>
+                )}
                 <button className="btn-sm btn-danger" onClick={() => void cancelarCobranca(c)}>Cancelar</button>
               </>
             ) : null}
           />
+          {whatsPreview && (
+            <div className="painel">
+              <h3>Mensagem do WhatsApp (copiada)</h3>
+              <pre className="whatsapp-preview">{whatsPreview}</pre>
+              <p className="muted">Confira o texto, cole na conversa do WhatsApp da inquilina e envie. Depois volte aqui e toque em “Registrar envio WhatsApp” na cobrança.</p>
+              <p><button type="button" className="btn-sm" onClick={() => setWhatsPreview('')}>Fechar</button></p>
+            </div>
+          )}
           {baixando && (
             <div className="painel">
               <h3>Dar baixa — {String(baixando.descricao)}</h3>
@@ -2057,8 +2419,44 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       {aba === 'Lembretes' && (
         <section>
           <h2 className="page-title">Lembretes</h2>
-          <p>Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong> (começa desligado). Dias antes: {String(config?.dias_antes ?? 5)} • No dia: {config?.enviar_no_dia ? 'sim' : 'não'} • Dias depois: {String(config?.dias_depois ?? 1)}</p>
-          <p className="muted">O envio automático de e-mail ainda não está ativo: falta a rotina no servidor (Edge Function). Nada é enviado sozinho. Os ajustes abaixo valem quando a rotina ficar pronta — e o lembrete só vai para contratos com e-mail da inquilina e lembretes ligados.</p>
+          <p>Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong> — todo dia às 09:00, só para contratos com lembretes ligados e e-mail da inquilina cadastrado. Dias antes: {String(config?.dias_antes ?? 5)} • No dia: {config?.enviar_no_dia ? 'sim' : 'não'} • Dias depois: {String(config?.dias_depois ?? 1)}</p>
+          <p>
+            <button onClick={() => void alternarGeral()} disabled={alternandoGeral}>
+              {alternandoGeral ? 'Mudando…' : config?.geral_ativo ? 'Desligar envio automático' : 'Ligar envio automático'}
+            </button>
+          </p>
+          <p className="muted">Com o geral desligado, nada é enviado sozinho. O e-mail de teste abaixo funciona mesmo desligado — é só uma prévia real na sua caixa de entrada. Para os e-mails saírem de verdade, falta configurar a senha de app do Gmail nos secrets da função (veja README, seção Lembretes).</p>
+          {contratosSemEmail.length > 0 && (
+            <p><strong>Atenção:</strong> {contratosSemEmail.map((c) => String(c.inquilino_nome)).join(', ')} {contratosSemEmail.length === 1 ? 'tem' : 'têm'} lembretes ligados, mas sem e-mail cadastrado — {contratosSemEmail.length === 1 ? 'o lembrete dele fica' : 'os lembretes ficam'} como “ignorado” no histórico. Cadastre o e-mail no contrato.</p>
+          )}
+          <h3>Prévia do e-mail</h3>
+          <p className="muted">Veja exatamente como a inquilina vai receber, antes de qualquer envio. A prévia usa os ajustes do formulário abaixo (salve para valer no envio real).</p>
+          {cobrancasPendentes.length > 0 ? (
+            <label style={{ display: 'block', maxWidth: 420, marginBottom: 8 }}>Cobrança para a prévia
+              <select value={previewCobranca ? String(previewCobranca.id) : ''} onChange={(e) => setPreviewCobrancaId(e.target.value)}>
+                {cobrancasPendentes.map((c) => {
+                  const ct = contratos.find((x) => Number(x.id) === Number(c.contrato_id))
+                  return (
+                    <option key={String(c.id)} value={String(c.id)}>
+                      {String(ct?.inquilino_nome ?? 'Inquilino(a)')} — {formatarData(c.vencimento)} — {formatarReais(Number(c.valor))}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+          ) : (
+            <p className="muted">Nenhuma cobrança pendente no sistema — a prévia abaixo usa dados de exemplo.</p>
+          )}
+          {previewExemplo && <p className="muted">Dados de exemplo — nenhuma cobrança pendente.</p>}
+          <div style={{ border: '1px solid #ccc', borderRadius: 8, padding: 16, maxWidth: 620, background: '#fff' }}>
+            <p style={{ margin: '0 0 8px' }}><strong>Assunto:</strong> {emailPreview.assunto}</p>
+            <div dangerouslySetInnerHTML={{ __html: emailPreview.html }} />
+          </div>
+          <p style={{ marginTop: 12 }}>
+            <button onClick={() => void enviarTeste()} disabled={enviandoTeste}>{enviandoTeste ? 'Enviando…' : 'Enviar e-mail de teste para mim'}</button>{' '}
+            <button onClick={() => void enviarManual()} disabled={enviandoManual || !config?.geral_ativo}>{enviandoManual ? 'Enviando…' : 'Enviar lembretes de hoje'}</button>
+          </p>
+          <p className="muted">O teste manda a prévia acima para adm.lucasimoveisx@gmail.com. “Enviar lembretes de hoje” dispara a rotina do dia agora, sem esperar as 09:00 — e só funciona com o geral ligado.</p>
           <h3>Ajustes do lembrete</h3>
           <form onSubmit={salvarConfigLembretes} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
             <label>Dias antes do vencimento <input type="number" min={0} step={1} value={configForm.dias_antes} onChange={(e) => setConfigForm({ ...configForm, dias_antes: Number(e.target.value) || 0 })} /></label>
@@ -2070,6 +2468,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Assinatura <input value={configForm.assinatura} onChange={(e) => setConfigForm({ ...configForm, assinatura: e.target.value })} /></label>
             <button type="submit">Salvar ajustes</button>
           </form>
+          <h3>Histórico de envios</h3>
+          <Tabela
+            linhas={historicoEnvios}
+            colunas={['created_at', 'destinatario', 'momento', 'status', 'erro']}
+            vazio="Nenhum envio registrado ainda."
+          />
         </section>
       )}
 
