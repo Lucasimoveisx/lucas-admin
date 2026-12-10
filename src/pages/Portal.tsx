@@ -1,14 +1,22 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { consultarPortal, type DadosPortal, type BoletoPortal } from '../lib/portal'
 import { registrarErro, registrarSucesso, minutosRestantesBloqueio } from '../lib/bloqueio'
 import { qrCodePix } from '../lib/qrcode'
+import { formatarReais, formatarData } from '../lib/formatar'
 
 // Portal do Inquilino: entra só com o código do contrato (6 caracteres).
 // Só vê os dados daquele contrato — sem proprietário, sem taxa, sem repasses.
+// Os dados vêm da função consultar_portal no servidor (migration 0004):
+// o navegador nunca lê as tabelas direto, porque o acesso anônimo não
+// tem permissão nelas. Abrir chamado continua só na área logada.
+// Limitação conhecida: o código tem 6 caracteres e o bloqueio após 5
+// tentativas erradas é local a este navegador — trocar de navegador ou
+// limpar os dados zera o contador. O código é um atalho prático, não
+// uma senha forte.
 export default function Portal() {
   const [codigo, setCodigo] = useState('')
   const [erro, setErro] = useState('')
-  const [dados, setDados] = useState<{ contrato: Record<string, unknown>; cobrancas: Record<string, unknown>[]; boletos: Record<string, unknown>[]; chamados: Record<string, unknown>[] } | null>(null)
+  const [dados, setDados] = useState<DadosPortal | null>(null)
   const [qr, setQr] = useState<Record<number, string>>({})
 
   async function acessar(e: React.FormEvent) {
@@ -19,35 +27,34 @@ export default function Portal() {
       setErro(`Muitas tentativas. Aguarde ${resto} minuto(s).`)
       return
     }
-    const { data: contrato } = await supabase
-      .from('contratos')
-      .select('*, imoveis(titulo, endereco)')
-      .eq('codigo_portal', codigo.trim().toUpperCase())
-      .single()
-    if (!contrato) {
+    let dadosPortal: DadosPortal | null
+    try {
+      dadosPortal = await consultarPortal(codigo)
+    } catch {
+      // Erro de rede ou do servidor: mensagem simples, sem detalhe técnico.
+      setErro('Não consegui abrir o portal agora. Confira o código e tente de novo.')
+      return
+    }
+    if (!dadosPortal) {
       registrarErro(codigo, 'portal')
       setErro('Código inválido.')
       return
     }
     registrarSucesso(codigo, 'portal')
-    const { data: cobrancas } = await supabase.from('cobrancas').select('*').eq('contrato_id', contrato.id)
-    const ids = (cobrancas ?? []).map((c) => c.id)
-    const { data: boletos } = ids.length
-      ? await supabase.from('boletos').select('*').in('cobranca_id', ids).eq('status', 'ativo')
-      : { data: [] }
-    const { data: chamados } = await supabase.from('chamados').select('*').eq('contrato_id', contrato.id)
-    setDados({
-      contrato: contrato as Record<string, unknown>,
-      cobrancas: (cobrancas ?? []) as Record<string, unknown>[],
-      boletos: (boletos ?? []) as Record<string, unknown>[],
-      chamados: (chamados ?? []) as Record<string, unknown>[],
-    })
+    setDados(dadosPortal)
   }
 
-  async function mostrarQr(boleto: Record<string, unknown>) {
+  async function mostrarQr(boleto: BoletoPortal) {
     if (typeof boleto.pix_copia_cola !== 'string') return
     const url = await qrCodePix(boleto.pix_copia_cola)
     setQr((q) => ({ ...q, [boleto.id as number]: url }))
+  }
+
+  function sairDoPortal() {
+    setDados(null)
+    setCodigo('')
+    setQr({})
+    setErro('')
   }
 
   if (!dados) {
@@ -75,6 +82,9 @@ export default function Portal() {
         <div className="header-inner">
           <h1 className="app-title">Administração <span>de Imóveis</span></h1>
           <p className="header-greeting">Olá, {String(dados.contrato.inquilino_nome)}</p>
+          <div className="header-actions">
+            <button className="btn-ghost" onClick={sairDoPortal}>Sair do portal</button>
+          </div>
         </div>
       </header>
       <main className="container">
@@ -83,7 +93,7 @@ export default function Portal() {
           <h3>Suas cobranças</h3>
           {dados.cobrancas.map((c) => (
             <div key={c.id as number} className="card" style={{ marginBottom: 12 }}>
-              <p>{String(c.descricao)} — R$ {Number(c.valor).toFixed(2)} — vence {String(c.vencimento)} — {String(c.status)}</p>
+              <p>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {formatarData(c.vencimento)} — {String(c.status)}</p>
               {dados.boletos.filter((b) => b.cobranca_id === c.id).map((b) => (
                 <div key={b.id as number}>
                   <p><strong>Pix copia e cola:</strong></p>

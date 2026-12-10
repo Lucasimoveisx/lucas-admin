@@ -38,6 +38,14 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
     }
   }, [])
 
+  async function voltarAoLogin() {
+    await supabase.auth.signOut()
+    window.history.replaceState(null, '', '/login')
+    setModoRecuperacao(false)
+    setErro('')
+    setOk('')
+  }
+
   async function redefinir(e: React.FormEvent) {
     e.preventDefault()
     setErro('')
@@ -100,6 +108,9 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
               <label>Repita a nova senha <input required type="password" value={novaSenha2} onChange={(e) => setNovaSenha2(e.target.value)} /></label>
               {erro && <p className="erro">{erro}</p>}
               <button type="submit">Criar senha nova</button>
+              <p style={{ textAlign: 'center' }}>
+                <button type="button" className="btn-link" onClick={() => void voltarAoLogin()}>Voltar ao login</button>
+              </p>
             </form>
           </>
         ) : (
