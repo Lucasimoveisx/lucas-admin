@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, type Profile } from '../lib/supabase'
-import { registrarErro, registrarSucesso, minutosRestantesBloqueio } from '../lib/bloqueio'
 
 export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
   const [email, setEmail] = useState('')
@@ -61,18 +60,11 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
   async function entrar(e: React.FormEvent) {
     e.preventDefault()
     setErro('')
-    const resto = minutosRestantesBloqueio(email, 'login')
-    if (resto > 0) {
-      setErro(`Muitas tentativas. Aguarde ${resto} minuto(s) e tente de novo.`)
-      return
-    }
     const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha })
     if (error || !data.user) {
-      registrarErro(email, 'login')
       setErro('E-mail ou senha incorretos.')
       return
     }
-    registrarSucesso(email, 'login')
     const { data: perfil } = await supabase.from('profiles').select('*').eq('id', data.user.id).single()
     if (!perfil || !perfil.ativo) {
       setErro('Acesso desativado. Fale com o responsável.')
@@ -106,7 +98,7 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
           </>
         ) : (
           <>
-            <p className="muted" style={{ textAlign: 'center' }}>Entre com e-mail e senha. Após 5 erros, o acesso bloqueia por 15 minutos.</p>
+            <p className="muted" style={{ textAlign: 'center' }}>Entre com e-mail e senha.</p>
             <form onSubmit={entrar}>
               <label>E-mail <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
               <label>Senha <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
