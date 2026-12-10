@@ -1,0 +1,5 @@
+# Supabase local (opcional). Para começar, basta usar o projeto na nuvem.
+# Veja o README.md — não é preciso rodar o Supabase localmente.
+[api]
+enabled = true
+port = 54321

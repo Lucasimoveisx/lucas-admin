@@ -1,0 +1,235 @@
+# Administração de Locações — Clone Standalone (Lucas Imóveis X)
+
+Clone fora do Muse do Dashboard de Administração: app web próprio, com
+link para abrir no Safari/celular de cada pessoa, login próprio por papel
+e banco de dados no Supabase.
+
+**Começa com o banco vazio.** Nenhum imóvel, contrato, pessoa ou chave Pix
+vem cadastrado — você cadastra tudo do zero, com os dados reais.
+
+## O que tem
+
+- **3 áreas:** administrador (Lucas, responsável, + Alice), locador
+  (proprietário — só os próprios imóveis, recebimentos, repasses e
+  chamados) e inquilino (só o próprio contrato, cobranças com Pix e
+  chamados). O Portal do Inquilino entra só com o código do contrato.
+- **Login** por e-mail e senha (Supabase Auth), sessão, e bloqueio após
+  5 erros por 15 minutos (login e código do portal).
+- **Convites:** o Lucas gera um código (vale 7 dias, uso único) na aba
+  **Acessos / Convites** e manda o link — a pessoa cria a própria conta
+  com e-mail e senha (mínimo 8 caracteres, letra e número) e o perfil
+  nasce com o papel do convite (administração, locador ou inquilino).
+  O Lucas **não precisa criar a conta de ninguém** — só a primeira
+  conta dele, de responsável. O Portal do Inquilino continua separado:
+  entra só com o código do contrato, sem criar conta.
+- **Imóveis e contratos:** cadastro, vigência, dia de vencimento, caução.
+- **Taxa de administração:** 10% — só a partir do 2º aluguel recebido
+  (configurável por contrato, vale para o painel e para os repasses).
+- **Geração mensal:** respeita a vigência do contrato, com pró-rata no
+  1º e no último mês. **IPTU é parcela a confirmar** — não gera sozinho
+  até você confirmar no imóvel.
+- **Pix copia e cola real (BR Code/EMV)** com QR Code e download em PNG,
+  chave validada e normalizada por tipo (CPF/CNPJ/telefone/e-mail/
+  aleatória). **O boleto bancário é simulado** — sem convênio, não
+  compensa em banco. O dinheiro do Pix vai direto para a conta da
+  chave Pix do proprietário cadastrado.
+- **Chamados** com protocolo, prioridade e classificação pela Lei do
+  Inquilinato (arts. 22/23): a administração recebe, classifica e
+  direciona — não orça, não contrata e não gerencia obra.
+- **Contas de consumo** (luz, água, gás, internet, telefone): leituras
+  anterior/atual com datas, consumo e tarifa calculados, vencimento, e
+  **calculadora proporcional** em 3 métodos — pró-rata por dias de
+  ocupação, por leitura do medidor e por rateio (percentual ou partes) —
+  com a conta explicada e registrada.
+- **Lembretes por e-mail:** botão liga/desliga geral e por contrato
+  (começa **desligado**), dias antes / no dia / dias depois, e modelo
+  de e-mail padrão editável. O disparo real é feito por Edge Function /
+  rotina agendada (ver abaixo).
+- **Backup:** exportar JSON com checksum SHA-256 e restaurar com
+  conferência de integridade. Senhas e sessões nunca entram no backup.
+- **Auditoria:** trilha das operações sensíveis (criar, gerar Pix,
+  exportar backup etc.).
+- **Segurança (RLS):** cada papel só vê os próprios dados no banco.
+
+## Passo a passo
+
+### 1. Criar o projeto no Supabase
+
+1. Crie uma conta grátis em https://supabase.com e clique em
+   **New project**.
+2. Escolha um nome (ex.: `lucas-imoveis-admin`) e uma senha forte para
+   o banco. Guarde essa senha — ela é do banco, não é login do sistema.
+3. Espere o projeto ficar pronto (alguns minutos).
+
+### 2. Rodar as migrations (criar as tabelas)
+
+1. No Supabase, abra **SQL Editor** (menu lateral) > **New query**.
+2. Copie todo o conteúdo de `supabase/migrations/0001_initial.sql`
+   deste projeto, cole e clique em **Run**.
+3. Repita o passo com `supabase/migrations/0002_convites.sql` — é
+   ela que cria a tabela `convites` e as funções de validação e
+   resgate (`consultar_convite` / `resgatar_convite`). Sem ela, a
+   aba de convites mostra "nenhum convite" e o cadastro por código
+   não funciona.
+4. Confira que as tabelas foram criadas em **Table Editor** e que o
+   RLS está ativado (as policies estão nas migrations).
+
+> Alternativa com CLI: `npm i -g supabase`, `supabase link --project-ref
+> SEU-REF`, `supabase db push`.
+
+### 3. Criar só a primeira conta (a do Lucas, responsável)
+
+O Lucas **não precisa criar a conta de cada pessoa** — só a primeira,
+a dele. Todo o resto entra por convite (passo 9).
+
+1. Em **Authentication > Users**, clique em **Add user** e crie o
+   usuário do Lucas com e-mail e senha. A senha mínima é de
+   8 caracteres, com letra e número.
+2. Copie o **UUID** desse usuário.
+3. Em **Table Editor > profiles**, crie uma linha com esse UUID
+   (`id`), nome, telefone, e-mail e `papel = admin`,
+   `responsavel = true`.
+4. Só o responsável restaura backup e gerencia acessos.
+
+> Dica: em **Authentication > Providers > Email**, deixe a
+> confirmação de e-mail como você preferir. Se ela estiver ligada,
+> quem se cadastra por convite confirma o e-mail e depois volta
+> com o mesmo código para concluir (o sistema guarda o código e
+> mostra o botão "Já confirmei meu e-mail"). Se estiver desligada,
+> o cadastro termina na hora.
+
+### 4. Configurar o `.env`
+
+```bash
+cp .env.example .env
+```
+
+Preencha com os dados do **seu** projeto (Supabase > Project Settings
+> API):
+
+```
+VITE_SUPABASE_URL=https://SEU-PROJETO.supabase.co
+VITE_SUPABASE_ANON_KEY=SUA-CHAVE-ANON-PUBLICA
+```
+
+Nunca commite o `.env` nem compartilhe a chave `service_role` — ela
+não é usada neste app e nunca vai para o navegador.
+
+### 5. Rodar localmente
+
+```bash
+npm install
+npm run dev
+```
+
+Abra o endereço que aparecer (geralmente http://localhost:5173) e
+entre com o e-mail e a senha criados no passo 3.
+
+### 6. Publicar na Vercel
+
+1. Suba este código para um repositório no GitHub (privado).
+2. Crie uma conta grátis em https://vercel.com e clique em
+   **Add New > Project**, escolha o repositório.
+3. Em **Environment Variables**, adicione `VITE_SUPABASE_URL` e
+   `VITE_SUPABASE_ANON_KEY` com os mesmos valores do `.env`.
+4. Clique em **Deploy**. A Vercel dá um link grátis, ex.:
+   `lucas-admin.vercel.app` — esse é o link que você, a Alice, o
+   proprietário e a inquilina abrem no celular.
+
+### 7. Ligar um domínio (opcional)
+
+1. Compre um domínio (ex.: Registro.br, cerca de R$ 40/ano).
+2. Na Vercel, em **Settings > Domains**, adicione o domínio e siga
+   as instruções de DNS que ela mostrar (um registro CNAME).
+3. O certificado de segurança (HTTPS) já vem automático.
+
+### 8. Cadastrar os dados reais
+
+Com o sistema no ar, cadastre na aba **Imóveis** e **Contratos** os
+dados reais — imóvel, proprietário, inquilino, vigência, aluguel,
+conta de recebimento do proprietário com a chave Pix dele — e gere
+as cobranças do mês. O código do Portal do Inquilino é gerado
+automaticamente no cadastro do contrato.
+
+### 9. Convites — cada pessoa cria a própria conta
+
+1. Entre como Lucas e abra a aba **Acessos / Convites**.
+2. Clique em **Gerar convite**, escolha o papel:
+   - **Inquilino(a):** vincule o contrato dela, se já existir.
+   - **Proprietário (locador):** vincule o contrato e/ou o imóvel dele.
+   - **Administração:** para a Alice (ou outro administrador).
+3. Opcional: preencha o e-mail permitido — aí só esse e-mail pode
+   usar o código. Opcional: preencha o nome, que aparece na página
+   de cadastro.
+4. Copie o link (o botão já copia) e mande para a pessoa por
+   WhatsApp ou e-mail — ou use o botão **Reenviar**, que abre o
+   e-mail já escrito com o link e o código.
+5. A pessoa abre o link (`/convite/CODIGO`), confere o papel e o
+   nome do sistema, preenche nome, telefone, e-mail e senha
+   (mínimo 8 caracteres, com letra e número) e clica em
+   **Criar minha conta**. Pronto: o perfil nasce com o papel do
+   convite e o contrato/imóvel vinculado já fica ligado a ela.
+6. Na lista de convites você vê o status de cada um — **pendente,
+   usado, expirado ou revogado** — e pode copiar o link, reenviar
+   ou revogar. Código expirado (7 dias) ou usado não vale mais:
+   gere outro.
+7. Sem link, a pessoa também pode entrar em
+   `/cadastro`, digitar o código e criar a conta por lá.
+
+> Por que o convite é seguro: o código é validado no servidor
+> (função `resgatar_convite`), que confere uso único, expiração,
+> revogação e e-mail permitido, e só ela cria o perfil — ninguém
+> consegue se dar papel de admin digitando uma URL. O envio do
+> convite por e-mail, automático, ainda precisa de uma Edge
+> Function (veja "O que ainda falta"). Por enquanto, o envio é o
+> link copiado / e-mail aberto pelo botão Reenviar.
+
+## Lembretes por e-mail (disparo automático)
+
+O app já tem a configuração (liga/desliga, dias, modelo) e o histórico
+de envios. O disparo em si precisa de uma rotina no servidor, porque o
+navegador não pode enviar e-mail sozinho. Opções:
+
+- **Supabase Edge Function + pg_cron (recomendado):** uma função que
+  roda todo dia às 09:00, lê as cobranças, cria os envios do dia e
+  dispara pelo Resend/Gmail. As tabelas `config_lembretes` e
+  `envios_lembrete` já estão prontas para isso.
+- **Vercel Cron:** uma rota `/api/lembretes` chamada todo dia pelo
+  agendador da Vercel (plano pago para cron diário).
+
+Com o geral ou o do contrato desligado, nada é enviado.
+
+## Backup e restauração
+
+- **Exportar:** na aba **Backup & Segurança**, botão **Exportar
+  backup** — baixa um JSON com todos os dados e checksum SHA-256.
+- **Restaurar:** o app confere integridade e versão antes de qualquer
+  coisa. A restauração completa (apagar e reinserir todas as tabelas)
+  precisa da `service_role` e deve ser feita por uma Edge Function
+  ou pelo SQL Editor — nunca pelo navegador. Guarde o arquivo do
+  backup fora do sistema.
+
+## O que ainda falta (para deixar 100%)
+
+- [ ] Criar o projeto Supabase do Lucas e rodar as migrations
+      (0001 e 0002).
+- [ ] Criar só a primeira conta (Lucas, responsável) — o resto
+      entra por convite (passo 9).
+- [ ] Edge Function de lembretes por e-mail (rotina diária).
+- [ ] Envio automático do convite por e-mail (hoje é copiar o link
+      ou abrir o e-mail pelo botão Reenviar — precisa de Edge
+      Function com Resend/Gmail para disparar sozinho).
+- [ ] Edge Function de restauração de backup com `service_role`.
+- [ ] Mover o bloqueio de login (5 erros / 15 min) para Edge Function,
+      lendo a tabela `tentativas_acesso` (hoje o contador é local,
+      no navegador — veja `src/lib/bloqueio.ts`).
+- [ ] Testar de ponta a ponta com o primeiro cadastro real: gerar
+      cobrança, gerar Pix, ler o QR Code no app do banco e conferir
+      beneficiário e valor antes de confirmar.
+- [ ] Ligar o domínio, se quiser um link próprio.
+
+## Tecnologias
+
+React 19 + Vite + TypeScript, React Router, Supabase (Postgres + Auth
++ RLS), `qrcode` para o QR Code do Pix. Custo inicial: zero nos
+planos grátis do Supabase e da Vercel.
