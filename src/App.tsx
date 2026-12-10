@@ -44,8 +44,8 @@ export default function App() {
         <Route path="/cadastro/:codigo" element={<Convite />} />
         <Route path="/portal" element={<Portal />} />
         <Route path="/admin" element={perfil?.papel === 'admin' ? <Admin perfil={perfil} onSair={sair} /> : <Navigate to="/login" />} />
-        <Route path="/locador" element={perfil?.papel === 'locador' ? <Locador perfil={perfil} /> : <Navigate to="/login" />} />
-        <Route path="/inquilino" element={perfil?.papel === 'inquilino' ? <Inquilino perfil={perfil} /> : <Navigate to="/login" />} />
+        <Route path="/locador" element={perfil?.papel === 'locador' ? <Locador perfil={perfil} onSair={sair} /> : <Navigate to="/login" />} />
+        <Route path="/inquilino" element={perfil?.papel === 'inquilino' ? <Inquilino perfil={perfil} onSair={sair} /> : <Navigate to="/login" />} />
         <Route
           path="/"
           element={
@@ -64,7 +64,7 @@ export default function App() {
             />
           }
         />
-        <Route path="*" element={<p style={{ padding: 24 }}>Página não encontrada.</p>} />
+        <Route path="*" element={<p style={{ padding: 24 }}>Página não encontrada. <a href="/login">Voltar ao login</a></p>} />
       </Routes>
     </BrowserRouter>
   )

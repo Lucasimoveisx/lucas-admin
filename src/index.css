@@ -137,6 +137,43 @@ button:hover, .btn:hover { border-color: var(--gold); }
 }
 .btn-ghost:hover { border-color: var(--header-text); background: rgba(255, 253, 247, 0.1); }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-sm { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.btn-danger { border-color: var(--danger); color: var(--danger); background: transparent; }
+.btn-danger:hover { border-color: var(--danger); background: rgba(168, 50, 38, 0.08); }
+.btn-danger:disabled { opacity: 0.4; }
+.btn-link { background: none; border: none; color: var(--gold); padding: 4px 8px; font-size: 14px; }
+.btn-link:hover { border-color: transparent; text-decoration: underline; }
+
+/* Linha de botões de ação (formulários e painéis) */
+.acao-linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.acao-linha .btn-sm { white-space: nowrap; }
+
+/* Painel de ação dentro da aba (dar baixa, encerrar, responder) */
+.painel {
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px; margin: 12px 0;
+  display: grid; gap: 10px;
+}
+.painel h3 { margin: 0; }
+
+/* Próximo passo do fluxo — guia o usuário para a próxima ação */
+.proximo-passo {
+  background: var(--gold-soft); border: 1px solid var(--gold); border-left: 4px solid var(--gold);
+  border-radius: 10px; padding: 10px 14px; font-size: 14px; font-weight: 600;
+}
+
+/* Caixa de erro (mensagens que pedem uma ação do usuário) */
+.erro-box {
+  background: #fbe9e5; border: 1px solid var(--danger); color: var(--danger);
+  border-radius: 10px; padding: 10px 14px; font-size: 14px; font-weight: 600;
+}
+
+.carregando { text-align: center; color: var(--text-muted); padding: 48px 16px; font-size: 15px; }
+
+/* Checkbox em linha (não ocupa a largura toda como os outros campos) */
+label.check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+label.check input { width: auto; }
+input[type="checkbox"] { width: auto; }
 
 input, select, textarea {
   font-family: var(--sans); font-size: 15px; color: var(--text);
@@ -164,6 +201,7 @@ tr:last-child td { border-bottom: none; }
   border: 1px solid var(--gold);
 }
 @media (prefers-color-scheme: dark) { .badge { color: var(--gold); } }
+@media (prefers-color-scheme: dark) { .erro-box { background: #3a1d18; } }
 
 /* ---------- Visão Geral ---------- */
 .page-title { font-size: 24px; margin-bottom: 16px; }
