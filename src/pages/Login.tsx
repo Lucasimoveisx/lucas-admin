@@ -92,7 +92,8 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
             <path d="M9 11.5l2 2 4-4.5" />
           </svg>
         </div>
-        <h1>Administração de Imóveis</h1>
+        <h1>Sistema de Administração de Imóveis</h1>
+        <p style={{ textAlign: 'center', color: '#b98a1f', fontWeight: 600, letterSpacing: '0.08em', marginTop: '-8px' }}>Exclusivo Lucas ImoveisX</p>
         {modoRecuperacao ? (
           <>
             <p className="muted" style={{ textAlign: 'center' }}>Crie sua senha nova para entrar no painel.</p>
