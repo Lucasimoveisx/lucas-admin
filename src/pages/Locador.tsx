@@ -24,15 +24,31 @@ export default function Locador({ perfil }: { perfil: Profile }) {
   }, [perfil.id])
 
   return (
-    <main style={{ maxWidth: 800, margin: '0 auto', padding: 24 }}>
-      <h1>Área do Locador — Olá, {perfil.nome}</h1>
-      <h2>Meus imóveis</h2>
-      {imoveis.map((i) => <p key={i.id as number}>{String(i.titulo)} — {String(i.endereco)} — aluguel R$ {Number(i.aluguel).toFixed(2)}</p>)}
-      {imoveis.length === 0 && <p>Nenhum imóvel vinculado ao seu acesso.</p>}
-      <h2>Repasses recebidos</h2>
-      {repasses.map((r) => <p key={r.id as number}>{String(r.competencia)} — bruto R$ {Number(r.bruto).toFixed(2)} — líquido R$ {Number(r.liquido).toFixed(2)}</p>)}
-      <h2>Chamados dos meus imóveis</h2>
-      {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</p>)}
-    </main>
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="header-inner">
+          <h1 className="app-title">Administração <span>de Imóveis</span></h1>
+          <p className="header-greeting">Olá, {perfil.nome}</p>
+        </div>
+      </header>
+      <main className="container">
+        <h2 className="page-title">Área do Locador</h2>
+        <section>
+          <h3>Meus imóveis</h3>
+          {imoveis.map((i) => <p key={i.id as number}>{String(i.titulo)} — {String(i.endereco)} — aluguel R$ {Number(i.aluguel).toFixed(2)}</p>)}
+          {imoveis.length === 0 && <p className="muted">Nenhum imóvel vinculado ao seu acesso.</p>}
+        </section>
+        <section>
+          <h3>Repasses recebidos</h3>
+          {repasses.map((r) => <p key={r.id as number}>{String(r.competencia)} — bruto R$ {Number(r.bruto).toFixed(2)} — líquido R$ {Number(r.liquido).toFixed(2)}</p>)}
+          {repasses.length === 0 && <p className="muted">Nenhum repasse registrado.</p>}
+        </section>
+        <section>
+          <h3>Chamados dos meus imóveis</h3>
+          {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</p>)}
+          {chamados.length === 0 && <p className="muted">Nenhum chamado.</p>}
+        </section>
+      </main>
+    </div>
   )
 }

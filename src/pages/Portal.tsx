@@ -52,41 +52,59 @@ export default function Portal() {
 
   if (!dados) {
     return (
-      <main style={{ maxWidth: 420, margin: '80px auto', padding: 24 }}>
-        <h1>Portal do Inquilino</h1>
-        <p>Digite o código de acesso do seu contrato.</p>
-        <form onSubmit={acessar} style={{ display: 'grid', gap: 12 }}>
-          <input required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: ABC123" maxLength={6} />
-          {erro && <p style={{ color: 'red' }}>{erro}</p>}
-          <button type="submit">Acessar</button>
-        </form>
-      </main>
+      <div className="auth-wrap">
+        <main className="auth-card">
+          <h1>Portal do Inquilino</h1>
+          <p className="muted" style={{ textAlign: 'center' }}>Digite o código de acesso do seu contrato.</p>
+          <form onSubmit={acessar}>
+            <label>Código do contrato
+              <input required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: ABC123" maxLength={6} />
+            </label>
+            {erro && <p className="erro">{erro}</p>}
+            <button type="submit">Acessar</button>
+          </form>
+          <div className="auth-links"><a href="/login">Voltar ao login</a></div>
+        </main>
+      </div>
     )
   }
 
   return (
-    <main style={{ maxWidth: 720, margin: '40px auto', padding: 24 }}>
-      <h1>Olá, {String(dados.contrato.inquilino_nome)}</h1>
-      <h2>Suas cobranças</h2>
-      {dados.cobrancas.map((c) => (
-        <div key={c.id as number} style={{ border: '1px solid #ddd', padding: 12, marginBottom: 12 }}>
-          <p>{String(c.descricao)} — R$ {Number(c.valor).toFixed(2)} — vence {String(c.vencimento)} — {String(c.status)}</p>
-          {dados.boletos.filter((b) => b.cobranca_id === c.id).map((b) => (
-            <div key={b.id as number}>
-              <p><strong>Pix copia e cola:</strong></p>
-              <code style={{ wordBreak: 'break-all' }}>{String(b.pix_copia_cola)}</code>
-              <p><button onClick={() => mostrarQr(b)}>Mostrar QR Code</button></p>
-              {qr[b.id as number] && <img src={qr[b.id as number]} alt="QR Code Pix" width={220} />}
-              <p style={{ fontSize: 13, color: '#666' }}>Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="header-inner">
+          <h1 className="app-title">Administração <span>de Imóveis</span></h1>
+          <p className="header-greeting">Olá, {String(dados.contrato.inquilino_nome)}</p>
+        </div>
+      </header>
+      <main className="container">
+        <h2 className="page-title">Portal do Inquilino</h2>
+        <section>
+          <h3>Suas cobranças</h3>
+          {dados.cobrancas.map((c) => (
+            <div key={c.id as number} className="card" style={{ marginBottom: 12 }}>
+              <p>{String(c.descricao)} — R$ {Number(c.valor).toFixed(2)} — vence {String(c.vencimento)} — {String(c.status)}</p>
+              {dados.boletos.filter((b) => b.cobranca_id === c.id).map((b) => (
+                <div key={b.id as number}>
+                  <p><strong>Pix copia e cola:</strong></p>
+                  <code>{String(b.pix_copia_cola)}</code>
+                  <p><button onClick={() => mostrarQr(b)}>Mostrar QR Code</button></p>
+                  {qr[b.id as number] && <img className="qr-img" src={qr[b.id as number]} alt="QR Code Pix" />}
+                  <p className="aviso">Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+                </div>
+              ))}
             </div>
           ))}
-        </div>
-      ))}
-      <h2>Seus chamados</h2>
-      {dados.chamados.map((ch) => (
-        <p key={ch.id as number}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
-      ))}
-      {dados.chamados.length === 0 && <p>Nenhum chamado aberto.</p>}
-    </main>
+          {dados.cobrancas.length === 0 && <p className="muted">Nenhuma cobrança.</p>}
+        </section>
+        <section>
+          <h3>Seus chamados</h3>
+          {dados.chamados.map((ch) => (
+            <p key={ch.id as number}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+          ))}
+          {dados.chamados.length === 0 && <p className="muted">Nenhum chamado aberto.</p>}
+        </section>
+      </main>
+    </div>
   )
 }

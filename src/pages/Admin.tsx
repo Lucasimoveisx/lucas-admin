@@ -19,19 +19,29 @@ import {
 } from '../lib/convites'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Imóveis', 'Contratos', 'Financeiro', 'Boletos & Pix', 'Chamados', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Acessos / Convites', 'Auditoria'] as const
+const ABAS = ['Visão Geral', 'Imóveis', 'Contratos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Acessos / Convites', 'Auditoria'] as const
+
+// Rótulo curto das abas no celular (<640px): só a primeira palavra.
+const ROTULO_CURTO: Record<string, string> = {
+  'Visão Geral': 'Visão',
+  'Boletos & Pix': 'Boletos',
+  'Backup & Segurança': 'Backup',
+  'Acessos / Convites': 'Acessos',
+}
 
 function Tabela({ linhas, colunas }: { linhas: Row[]; colunas: string[] }) {
-  if (!linhas.length) return <p>Nenhum registro.</p>
+  if (!linhas.length) return <p className="muted">Nenhum registro.</p>
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-      <thead><tr>{colunas.map((c) => <th key={c} style={{ textAlign: 'left', borderBottom: '1px solid #ccc' }}>{c}</th>)}</tr></thead>
-      <tbody>
-        {linhas.map((l, i) => (
-          <tr key={i}>{colunas.map((c) => <td key={c} style={{ borderBottom: '1px solid #eee', padding: 4 }}>{String(l[c] ?? '')}</td>)}</tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="table-wrap">
+      <table>
+        <thead><tr>{colunas.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <tbody>
+          {linhas.map((l, i) => (
+            <tr key={i}>{colunas.map((c) => <td key={c}>{String(l[c] ?? '')}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -193,25 +203,129 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   const totalReceber = cobrancas.filter((c) => c.status === 'pendente').reduce((s, c) => s + Number(c.valor), 0)
+  const totalRecebido = cobrancas
+    .filter((c) => ['pago', 'recebido', 'baixado'].includes(String(c.status)))
+    .reduce((s, c) => s + Number(c.valor), 0)
+  const contratosAtivos = contratos.filter((c) => c.status === 'ativo')
+  const chamadosAbertos = chamados.filter((c) => ['aberto', 'em_analise', 'em análise'].includes(String(c.status)))
+  const consumoPendente = consumo.filter((c) => c.status === 'pendente')
+  const hoje = new Date().toISOString().slice(0, 10)
+  const mesNome = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+  const proximosVencimentos = cobrancas
+    .filter((c) => c.status === 'pendente')
+    .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
+    .slice(0, 5)
+  const inadimplencia = cobrancas.filter((c) => c.status === 'pendente' && String(c.vencimento) < hoje)
+  const em90Dias = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const contratosVencendo = contratos.filter(
+    (c) => String(c.fim) >= hoje && String(c.fim) <= em90Dias,
+  )
+  // Previsto × Recebido por competência (últimas 6 com dados) — só mostra o gráfico com dados.
+  const competencias = [...new Set(cobrancas.map((c) => String(c.competencia)))].sort().slice(-6)
+  const grafico = competencias.map((comp) => ({
+    comp,
+    previsto: cobrancas.filter((c) => String(c.competencia) === comp).reduce((s, c) => s + Number(c.valor), 0),
+    recebido: cobrancas
+      .filter((c) => String(c.competencia) === comp && ['pago', 'recebido', 'baixado'].includes(String(c.status)))
+      .reduce((s, c) => s + Number(c.valor), 0),
+  }))
+  const maxGrafico = Math.max(1, ...grafico.flatMap((g) => [g.previsto, g.recebido]))
+  const formatarReais = (v: number) => `R$ ${v.toFixed(2)}`
 
   return (
-    <main style={{ maxWidth: 960, margin: '0 auto', padding: 24 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <div><h1>Dashboard — Administração</h1><p>Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p></div>
-        <button onClick={onSair}>Sair</button>
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="header-inner">
+          <h1 className="app-title">Administração <span>de Imóveis</span></h1>
+          <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
+          <nav className="app-nav">
+            {ABAS.map((a) => (
+              <button key={a} onClick={() => setAba(a)} className={`tab${aba === a ? ' tab-active' : ''}`}>
+                <span className="tab-full">{a}</span>
+                <span className="tab-short">{ROTULO_CURTO[a] ?? a.split(' ')[0]}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="header-actions">
+            <a href="/portal" className="btn btn-ghost"><span className="tab-full">Portal do inquilino</span><span className="tab-short">Portal</span></a>
+            <button className="btn-ghost" onClick={onSair}>Sair</button>
+          </div>
+        </div>
       </header>
-      <nav style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '16px 0' }}>
-        {ABAS.map((a) => <button key={a} onClick={() => setAba(a)} style={{ fontWeight: aba === a ? 'bold' : 'normal' }}>{a}</button>)}
-      </nav>
-      {msg && <p>{msg}</p>}
+      <main className="container">
+      {msg && <p className="msg">{msg}</p>}
 
       {aba === 'Visão Geral' && (
-        <section>
-          <p>Imóveis: {imoveis.length} • Contratos ativos: {contratos.filter((c) => c.status === 'ativo').length} • A receber: R$ {totalReceber.toFixed(2)}</p>
-          <p>Chamados abertos: {chamados.filter((c) => c.status === 'aberto').length} • Contas de consumo pendentes: {consumo.filter((c) => c.status === 'pendente').length}</p>
-          <p>Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato).</p>
-          <p>Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
-        </section>
+        <div>
+          <h2 className="page-title">Mês de {mesNome}</h2>
+          <div className="kpi-grid">
+            <div className="kpi"><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></div>
+            <div className="kpi"><p className="kpi-label">Recebido</p><p className="kpi-value">{formatarReais(totalRecebido)}</p><p className="kpi-sub">Cobranças pagas / baixadas</p></div>
+            <div className="kpi"><p className="kpi-label">Imóveis</p><p className="kpi-value">{imoveis.length}</p><p className="kpi-sub">{imoveis.filter((i) => i.status === 'alugado').length} alugado(s)</p></div>
+            <div className="kpi"><p className="kpi-label">Sua taxa do mês</p><p className="kpi-value">{formatarReais(contratosAtivos.reduce((s, c) => s + Number(c.aluguel) * 0.1, 0))}</p><p className="kpi-sub">10% — só a partir do 2º aluguel recebido</p></div>
+          </div>
+          <div className="mini-grid">
+            <div className="mini-stat"><p className="mini-value">{imoveis.length}</p><p className="mini-label">Imóveis</p></div>
+            <div className="mini-stat"><p className="mini-value">{contratosAtivos.length}</p><p className="mini-label">Contratos ativos</p></div>
+            <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Chamados abertos</p></div>
+            <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Demandas abertas</p></div>
+            <div className="mini-stat"><p className="mini-value">{consumoPendente.length}</p><p className="mini-label">Contas de consumo pendentes</p></div>
+            <div className="mini-stat"><p className="mini-value">{cobrancas.filter((c) => c.status === 'pendente').length}</p><p className="mini-label">Cobranças pendentes</p></div>
+            <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
+          </div>
+          {grafico.length > 0 && (
+            <section>
+              <h3>Previsto × Recebido</h3>
+              <div className="chart">
+                {grafico.map((g) => (
+                  <div key={g.comp} className="chart-col">
+                    <div className="chart-bars">
+                      <div className="bar" style={{ height: `${Math.max(4, (g.previsto / maxGrafico) * 100)}%` }} title={`Previsto ${formatarReais(g.previsto)}`} />
+                      <div className="bar recebido" style={{ height: `${Math.max(4, (g.recebido / maxGrafico) * 100)}%` }} title={`Recebido ${formatarReais(g.recebido)}`} />
+                    </div>
+                    <span className="bar-label">{g.comp.slice(5)}<br />{formatarReais(g.previsto)} / {formatarReais(g.recebido)}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="muted">Dourado = previsto • Verde escuro = recebido</p>
+            </section>
+          )}
+          <div className="sections-grid">
+            <section>
+              <h3>Próximos vencimentos</h3>
+              {proximosVencimentos.length === 0 ? <p className="muted">Nenhum vencimento próximo.</p> : (
+                <ul className="section-list">
+                  {proximosVencimentos.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {String(c.vencimento)}</li>)}
+                </ul>
+              )}
+            </section>
+            <section>
+              <h3>Inadimplência</h3>
+              {inadimplencia.length === 0 ? <p className="muted">Nenhuma cobrança vencida.</p> : (
+                <ul className="section-list">
+                  {inadimplencia.map((c) => <li key={c.id as number}>{String(c.descricao)} — {formatarReais(Number(c.valor))} — venceu {String(c.vencimento)}</li>)}
+                </ul>
+              )}
+            </section>
+            <section>
+              <h3>Contratos vencendo em até 90 dias</h3>
+              {contratosVencendo.length === 0 ? <p className="muted">Nenhum contrato vencendo em até 90 dias.</p> : (
+                <ul className="section-list">
+                  {contratosVencendo.map((c) => <li key={c.id as number}>{String(c.inquilino_nome)} — termina em {String(c.fim)}</li>)}
+                </ul>
+              )}
+            </section>
+            <section>
+              <h3>Demandas abertas</h3>
+              {chamadosAbertos.length === 0 ? <p className="muted">Nenhuma demanda aberta.</p> : (
+                <ul className="section-list">
+                  {chamadosAbertos.slice(0, 5).map((c) => <li key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</li>)}
+                </ul>
+              )}
+              <p className="muted">Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato). Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
+            </section>
+          </div>
+        </div>
       )}
 
       {aba === 'Imóveis' && (
@@ -242,7 +356,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       {aba === 'Boletos & Pix' && (
         <section>
           <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} />
-          <p style={{ color: '#a00' }}>Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
+          <p className="aviso">Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
           <h3>Gerar Pix (cola e QR Code)</h3>
           <form onSubmit={gerarPix} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
             <input placeholder="ID da cobrança (opcional)" value={pixForm.cobranca_id} onChange={(e) => setPixForm({ ...pixForm, cobranca_id: e.target.value })} />
@@ -260,6 +374,15 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       )}
 
       {aba === 'Chamados' && <section><Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'status']} /><p>A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p></section>}
+
+      {aba === 'Demandas' && (
+        <section>
+          <h3>Demandas — receber, classificar e direcionar</h3>
+          <p className="muted">Toda demanda vira um chamado com protocolo. A administração recebe, classifica de quem é a responsabilidade (arts. 22/23 da Lei do Inquilinato) e direciona ao responsável — não orça, não contrata e não gerencia obra, nem para orçamentos.</p>
+          <p>Demandas abertas: <strong>{chamadosAbertos.length}</strong> • Total de demandas: <strong>{chamados.length}</strong></p>
+          <Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'status']} />
+        </section>
+      )}
 
       {aba === 'Consumo' && (
         <section>
@@ -342,8 +465,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           {convites.length === 0 ? (
             <p>Nenhum convite gerado. Rode a migration 0002 no Supabase para ativar os convites.</p>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead><tr>{['Código', 'Papel', 'E-mail', 'Expira', 'Status', 'Ações'].map((c) => <th key={c} style={{ textAlign: 'left', borderBottom: '1px solid #ccc' }}>{c}</th>)}</tr></thead>
+            <div className="table-wrap">
+            <table>
+              <thead><tr>{['Código', 'Papel', 'E-mail', 'Expira', 'Status', 'Ações'].map((c) => <th key={c}>{c}</th>)}</tr></thead>
               <tbody>
                 {convites.map((cv) => (
                   <tr key={cv.id}>
@@ -361,6 +485,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 ))}
               </tbody>
             </table>
+            </div>
           )}
           <h3>Acessos já criados</h3>
           <Tabela linhas={acessos} colunas={['nome', 'email', 'telefone', 'papel', 'responsavel', 'ativo']} />
@@ -370,5 +495,6 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Auditoria' && <section><Tabela linhas={auditoria} colunas={['acao', 'entidade', 'usuario_nome', 'detalhe', 'created_at']} /></section>}
     </main>
+    </div>
   )
 }

@@ -122,82 +122,83 @@ export default function Convite() {
   }
 
   return (
-    <main style={{ maxWidth: 480, margin: '60px auto', padding: 24 }}>
-      <h1>Administração de Locações</h1>
-      <p>Lucas Imóveis X — crie sua conta com o código de convite.</p>
+    <div className="auth-wrap">
+      <main className="auth-card">
+        <h1>Administração de Imóveis</h1>
+        <p className="muted" style={{ textAlign: 'center' }}>Lucas Imóveis X — crie sua conta com o código de convite.</p>
 
-      {!convite && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void validar(codigo)
-          }}
-          style={{ display: 'grid', gap: 12, marginTop: 16 }}
-        >
-          <label>
-            Código do convite
-            <input required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: K7M2QX9P" maxLength={8} />
-          </label>
-          <button type="submit" disabled={carregando}>{carregando ? 'Validando…' : 'Validar código'}</button>
-          {erro && <p style={{ color: 'red' }}>{erro}</p>}
-          <p>
-            <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato (sem criar conta)</a>
-          </p>
-        </form>
-      )}
+        {!convite && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void validar(codigo)
+            }}
+          >
+            <label>
+              Código do convite
+              <input required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: K7M2QX9P" maxLength={8} />
+            </label>
+            <button type="submit" disabled={carregando}>{carregando ? 'Validando…' : 'Validar código'}</button>
+            {erro && <p className="erro">{erro}</p>}
+            <div className="auth-links">
+              <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato (sem criar conta)</a>
+            </div>
+          </form>
+        )}
 
-      {convite && !precisaConfirmarEmail && (
-        <form onSubmit={criarConta} style={{ display: 'grid', gap: 12, marginTop: 16 }}>
-          <p>
-            Convite válido — papel: <strong>{ROTULO_PAPEL[convite.papel]}</strong>
-            <br />
-            Válido até: {new Date(convite.expira_em).toLocaleDateString('pt-BR')} (uso único)
-          </p>
-          <label>
-            Nome completo
-            <input required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome" />
-          </label>
-          <label>
-            Telefone
-            <input value={telefone} onChange={(e) => setTelefone(e.target.value)} placeholder="(11) 99999-9999" />
-          </label>
-          <label>
-            E-mail
-            <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={Boolean(convite.email_permitido)} />
-          </label>
-          <label>
-            Senha (mínimo 8 caracteres, com letra e número)
-            <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} />
-          </label>
-          <label>
-            Confirmar senha
-            <input required type="password" value={senha2} onChange={(e) => setSenha2(e.target.value)} />
-          </label>
-          {erro && <p style={{ color: 'red' }}>{erro}</p>}
-          {msg && <p>{msg}</p>}
-          <button type="submit">Criar minha conta</button>
-          <p>
-            <button type="button" onClick={() => { setConvite(null); setCodigo('') }}>Usar outro código</button>
-          </p>
-        </form>
-      )}
+        {convite && !precisaConfirmarEmail && (
+          <form onSubmit={criarConta}>
+            <p>
+              Convite válido — papel: <strong>{ROTULO_PAPEL[convite.papel]}</strong>
+              <br />
+              Válido até: {new Date(convite.expira_em).toLocaleDateString('pt-BR')} (uso único)
+            </p>
+            <label>
+              Nome completo
+              <input required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome" />
+            </label>
+            <label>
+              Telefone
+              <input value={telefone} onChange={(e) => setTelefone(e.target.value)} placeholder="(11) 99999-9999" />
+            </label>
+            <label>
+              E-mail
+              <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={Boolean(convite.email_permitido)} />
+            </label>
+            <label>
+              Senha (mínimo 8 caracteres, com letra e número)
+              <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} />
+            </label>
+            <label>
+              Confirmar senha
+              <input required type="password" value={senha2} onChange={(e) => setSenha2(e.target.value)} />
+            </label>
+            {erro && <p className="erro">{erro}</p>}
+            {msg && <p className="msg">{msg}</p>}
+            <button type="submit">Criar minha conta</button>
+            <p>
+              <button type="button" onClick={() => { setConvite(null); setCodigo('') }}>Usar outro código</button>
+            </p>
+          </form>
+        )}
 
-      {precisaConfirmarEmail && (
-        <div style={{ marginTop: 16, display: 'grid', gap: 12 }}>
-          {msg && <p>{msg}</p>}
-          {erro && <p style={{ color: 'red' }}>{erro}</p>}
-          <p>Depois de confirmar o e-mail, entre com e-mail e senha e clique abaixo para concluir.</p>
-          <label>
-            Nome completo
-            <input required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome" />
-          </label>
-          <label>
-            Telefone
-            <input value={telefone} onChange={(e) => setTelefone(e.target.value)} placeholder="(11) 99999-9999" />
-          </label>
-          <button onClick={() => void concluirCadastro()}>Já confirmei meu e-mail — concluir cadastro</button>
-        </div>
-      )}
-    </main>
+        {precisaConfirmarEmail && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {msg && <p className="msg">{msg}</p>}
+            {erro && <p className="erro">{erro}</p>}
+            <p>Depois de confirmar o e-mail, entre com e-mail e senha e clique abaixo para concluir.</p>
+            <label>
+              Nome completo
+              <input required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome" />
+            </label>
+            <label>
+              Telefone
+              <input value={telefone} onChange={(e) => setTelefone(e.target.value)} placeholder="(11) 99999-9999" />
+            </label>
+            <button onClick={() => void concluirCadastro()}>Já confirmei meu e-mail — concluir cadastro</button>
+          </div>
+        )}
+      </main>
+    </div>
   )
 }
