@@ -247,3 +247,60 @@ tr:last-child td { border-bottom: none; }
 .auth-links { display: grid; gap: 8px; margin-top: 16px; font-size: 14px; text-align: center; }
 .auth-links a { color: var(--gold); }
 .qr-img { max-width: 220px; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; background: #fff; padding: 8px; }
+
+/* ---------- Agenda ---------- */
+.agenda-mes-nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.agenda-mes-nav h3 { flex: 1; text-align: center; }
+.agenda-calendario { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.agenda-calendario-semana, .agenda-calendario-linha { display: grid; grid-template-columns: repeat(7, 1fr); }
+.agenda-calendario-semana { background: var(--surface-muted); }
+.agenda-calendario-semana span { text-align: center; font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); padding: 8px 2px; }
+.agenda-dia {
+  appearance: none; background: var(--surface); color: var(--text);
+  border: none; border-top: 1px solid var(--border); border-right: 1px solid var(--border);
+  border-radius: 0; padding: 8px 4px 6px; min-height: 52px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; font-family: var(--sans);
+}
+.agenda-dia:nth-child(7n) { border-right: none; }
+.agenda-dia:hover { background: var(--surface-muted); }
+.agenda-dia.vazio { background: var(--surface-muted); opacity: 0.45; cursor: default; }
+.agenda-dia-numero { font-size: 14px; font-weight: 700; }
+.agenda-dia.hoje .agenda-dia-numero {
+  background: var(--gold); color: var(--gold-text);
+  border-radius: 999px; width: 26px; height: 26px; display: inline-flex;
+  align-items: center; justify-content: center;
+}
+.agenda-dia.selecionado { outline: 2px solid var(--gold); outline-offset: -2px; }
+.agenda-dia-pontos { display: flex; gap: 3px; align-items: center; }
+.agenda-dia-pontos .ponto { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+.agenda-dia-pontos em { font-style: normal; font-size: 11px; color: var(--text-muted); }
+.ponto.prioridade-baixa, .agenda-evento.prioridade-baixa { border-left-color: var(--text-muted); }
+.ponto.prioridade-media { background: var(--gold); }
+.ponto.prioridade-alta { background: #c25e1e; }
+.ponto.prioridade-urgente { background: var(--danger); }
+.agenda-evento {
+  background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--gold);
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; box-shadow: var(--shadow);
+}
+.agenda-evento.prioridade-alta { border-left-color: #c25e1e; }
+.agenda-evento.prioridade-urgente { border-left-color: var(--danger); }
+.agenda-evento.resolvido { opacity: 0.75; border-left-color: var(--success); }
+.agenda-evento-topo {
+  all: unset; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
+  width: 100%; cursor: pointer; box-sizing: border-box;
+}
+.agenda-evento-topo:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
+.agenda-evento-data { font-size: 13px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+.agenda-evento-titulo { font-size: 15px; font-weight: 700; flex: 1; min-width: 160px; }
+.badge-prioridade { background: var(--surface-muted); color: var(--text); border-color: var(--border); }
+.badge-origem { background: transparent; color: var(--text-muted); border-color: var(--border); }
+.agenda-evento-detalhe { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.agenda-passos { margin: 0 0 8px 20px; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+
+/* ---------- WhatsApp (mensagem pronta) ---------- */
+.agenda-whatsapp { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.whatsapp-preview {
+  white-space: pre-wrap; word-break: break-word; font-family: var(--sans); font-size: 14px;
+  background: var(--surface-muted); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px; margin: 0 0 8px;
+}
