@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, type Profile } from '../lib/supabase'
 import { registrarErro, registrarSucesso, minutosRestantesBloqueio } from '../lib/bloqueio'
@@ -7,7 +7,56 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
   const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [modoRecuperacao, setModoRecuperacao] = useState(false)
+  const [novaSenha, setNovaSenha] = useState('')
+  const [novaSenha2, setNovaSenha2] = useState('')
   const navigate = useNavigate()
+
+  // Link de recuperação de senha do Supabase: chega como
+  // /login#access_token=...&refresh_token=...&type=recovery
+  useEffect(() => {
+    const hash = new URLSearchParams(window.location.hash.slice(1))
+    if (hash.get('type') === 'recovery' && hash.get('access_token')) {
+      supabase.auth
+        .setSession({
+          access_token: hash.get('access_token') || '',
+          refresh_token: hash.get('refresh_token') || '',
+        })
+        .then(({ error }) => {
+          if (error) {
+            setErro('Link de recuperação inválido ou expirado. Peça um novo e-mail de recuperação.')
+          } else {
+            setModoRecuperacao(true)
+          }
+        })
+    }
+  }, [])
+
+  async function redefinir(e: React.FormEvent) {
+    e.preventDefault()
+    setErro('')
+    setOk('')
+    if (novaSenha.length < 6) {
+      setErro('A senha precisa ter pelo menos 6 caracteres.')
+      return
+    }
+    if (novaSenha !== novaSenha2) {
+      setErro('As senhas não são iguais. Digite a mesma nos dois campos.')
+      return
+    }
+    const { error } = await supabase.auth.updateUser({ password: novaSenha })
+    if (error) {
+      setErro('Não foi possível trocar a senha. O link pode ter expirado — peça um novo e-mail de recuperação.')
+      return
+    }
+    await supabase.auth.signOut()
+    window.history.replaceState(null, '', '/login')
+    setModoRecuperacao(false)
+    setNovaSenha('')
+    setNovaSenha2('')
+    setOk('Senha criada! Agora entre com o e-mail e a senha nova.')
+  }
 
   async function entrar(e: React.FormEvent) {
     e.preventDefault()
@@ -44,18 +93,33 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
           </svg>
         </div>
         <h1>Administração de Imóveis</h1>
-        <p className="muted" style={{ textAlign: 'center' }}>Entre com e-mail e senha. Após 5 erros, o acesso bloqueia por 15 minutos.</p>
-        <form onSubmit={entrar}>
-          <label>E-mail <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <label>Senha <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
-          {erro && <p className="erro">{erro}</p>}
-          <button type="submit">Entrar no painel</button>
-        </form>
-        <div className="auth-links">
-          <a href="/cadastro">Recebi um código de convite — criar minha conta</a>
-          <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato</a>
-          <p className="muted">Esqueceu a senha? Peça ao responsável, que redefine na aba Acessos.</p>
-        </div>
+        {modoRecuperacao ? (
+          <>
+            <p className="muted" style={{ textAlign: 'center' }}>Crie sua senha nova para entrar no painel.</p>
+            <form onSubmit={redefinir}>
+              <label>Nova senha <input required type="password" value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} /></label>
+              <label>Repita a nova senha <input required type="password" value={novaSenha2} onChange={(e) => setNovaSenha2(e.target.value)} /></label>
+              {erro && <p className="erro">{erro}</p>}
+              <button type="submit">Criar senha nova</button>
+            </form>
+          </>
+        ) : (
+          <>
+            <p className="muted" style={{ textAlign: 'center' }}>Entre com e-mail e senha. Após 5 erros, o acesso bloqueia por 15 minutos.</p>
+            <form onSubmit={entrar}>
+              <label>E-mail <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+              <label>Senha <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
+              {erro && <p className="erro">{erro}</p>}
+              {ok && <p style={{ color: '#2e7d32' }}>{ok}</p>}
+              <button type="submit">Entrar no painel</button>
+            </form>
+            <div className="auth-links">
+              <a href="/cadastro">Recebi um código de convite — criar minha conta</a>
+              <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato</a>
+              <p className="muted">Esqueceu a senha? Peça ao responsável, que redefine na aba Acessos.</p>
+            </div>
+          </>
+        )}
       </main>
     </div>
   )
