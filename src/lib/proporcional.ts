@@ -97,3 +97,49 @@ export function taxaAdministracao(
   const taxa = Number(((aluguelRecebido * pct) / 100).toFixed(2))
   return { taxa, explicacao: `Taxa ${pct}% sobre R$ ${aluguelRecebido.toFixed(2)} = R$ ${taxa.toFixed(2)}` }
 }
+
+/**
+ * Encargos de atraso do aluguel (contrato padrão: multa de 10%, juros de
+ * 1% ao mês pro-rata e correção pelo IPCA). Tolerância de 1 dia após o
+ * vencimento: só há encargo a partir do 2º dia de atraso.
+ */
+export function encargosAtraso(
+  valor: number,
+  vencimento: string, // YYYY-MM-DD
+  hojeISO: string, // YYYY-MM-DD
+  ipcaPct = 0,
+): {
+  diasAtraso: number
+  multa: number
+  juros: number
+  correcao: number
+  total: number
+  dentroDoPrazo: boolean
+  explicacao: string
+} {
+  const diaMs = 24 * 60 * 60 * 1000
+  const v = new Date(vencimento + 'T00:00:00').getTime()
+  const h = new Date(hojeISO + 'T00:00:00').getTime()
+  const diasCorridos = Math.floor((h - v) / diaMs)
+  const diasAtraso = diasCorridos - 1 // tolerância de 1 dia
+  if (diasAtraso <= 0) {
+    return {
+      diasAtraso: 0, multa: 0, juros: 0, correcao: 0, total: 0,
+      dentroDoPrazo: true,
+      explicacao: 'Dentro do prazo (tolerância de 1 dia após o vencimento).',
+    }
+  }
+  const multa = Number((valor * 0.1).toFixed(2))
+  const juros = Number((valor * 0.01 * (diasAtraso / 30)).toFixed(2))
+  const correcao = ipcaPct > 0 ? Number((valor * (ipcaPct / 100)).toFixed(2)) : 0
+  const total = Number((multa + juros + correcao).toFixed(2))
+  return {
+    diasAtraso, multa, juros, correcao, total,
+    dentroDoPrazo: false,
+    explicacao:
+      `Atraso de ${diasAtraso} dia(s): multa 10% R$ ${multa.toFixed(2)} + ` +
+      `juros 1% ao mês pro-rata R$ ${juros.toFixed(2)}` +
+      (correcao > 0 ? ` + IPCA ${ipcaPct}% R$ ${correcao.toFixed(2)}` : '') +
+      ` = R$ ${total.toFixed(2)}`,
+  }
+}

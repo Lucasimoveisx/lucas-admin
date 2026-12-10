@@ -43,6 +43,11 @@ export function gerarCodigoConvite(tamanho = 8): string {
   return [...bytes].map((b) => ALFABETO_CODIGO[b % ALFABETO_CODIGO.length]).join('')
 }
 
+/** Código do Portal do Inquilino: 6 caracteres, sem 0/O/1/I/L para não confundir na digitação. */
+export function gerarCodigoPortal(): string {
+  return gerarCodigoConvite(6)
+}
+
 export function statusConvite(c: Pick<Convite, 'revogado' | 'usado_em' | 'expira_em'>): StatusConvite {
   if (c.revogado) return 'revogado'
   if (c.usado_em) return 'usado'
