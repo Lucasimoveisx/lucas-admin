@@ -590,12 +590,27 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         valor: r.valor, vencimento: `${competencia}-${String(ct.dia_vencimento).padStart(2, '0')}`,
       })
       if (!error) geradas++
+      // Condomínio: vai junto na cobrança do mês (mesma competência e vencimento),
+      // com pró-rata no 1º/último mês igual ao aluguel. Sem condomínio (0), não gera.
+      // Para lançar separado, use a cobrança avulsa.
+      if (imovel && Number(imovel.condominio) > 0) {
+        const rc = valorMensalComProrata(Number(imovel.condominio), String(ct.inicio), String(ct.fim), competencia)
+        if (rc.valor > 0) {
+          const { error: erroCond } = await supabase.from('cobrancas').insert({
+            contrato_id: ct.id, competencia, tipo: 'condominio',
+            descricao: `Condomínio ${competencia}${rc.prorata ? ' (pró-rata)' : ''}`,
+            valor: rc.valor, vencimento: `${competencia}-${String(ct.dia_vencimento).padStart(2, '0')}`,
+          })
+          if (!erroCond) geradas++
+        }
+      }
       // IPTU: só gera se NÃO for parcela a confirmar
       if (imovel && !imovel.iptu_parcela_a_confirmar && Number(imovel.iptu_mensal) > 0) {
-        await supabase.from('cobrancas').insert({
+        const { error: erroIptu } = await supabase.from('cobrancas').insert({
           contrato_id: ct.id, competencia, tipo: 'iptu', descricao: `IPTU ${competencia}`,
           valor: Number(imovel.iptu_mensal), vencimento: `${competencia}-${String(ct.dia_vencimento).padStart(2, '0')}`,
         })
+        if (!erroIptu) geradas++
       }
     }
     await registrarAuditoria('gerar_cobranca', 'cobrancas', undefined, `${competencia}: ${geradas} geradas`)
@@ -1375,7 +1390,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </div>
             </div>
           )}
-          <p><button onClick={() => void gerarCobrancasMes(hoje.slice(0, 7))}>Gerar cobranças do mês atual</button> — respeita vigência, pró-rata no 1º/último mês e IPTU só se confirmado.</p>
+          <p><button onClick={() => void gerarCobrancasMes(hoje.slice(0, 7))}>Gerar cobranças do mês atual</button> — gera aluguel, condomínio (quando o imóvel tem valor) e IPTU (só se confirmado), respeita vigência e pró-rata no 1º/último mês. Para lançar o condomínio separado, use a cobrança avulsa abaixo.</p>
           <h3>Encargos de atraso (multa, juros e IPCA)</h3>
           <p className="muted">Para cobranças vencidas há mais de 1 dia (tolerância). Multa de 10%, juros de 1% ao mês pro-rata e correção pelo IPCA.</p>
           <form onSubmit={lancarEncargos} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
