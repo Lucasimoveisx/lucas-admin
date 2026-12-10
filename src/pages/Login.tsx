@@ -14,6 +14,8 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
 
   // Link de recuperação de senha do Supabase: chega como
   // /login#access_token=...&refresh_token=...&type=recovery
+  // (o navegador consome o código do link ao abrir, mas a sessão
+  // fica salva — então vale também sessão já existente)
   useEffect(() => {
     const hash = new URLSearchParams(window.location.hash.slice(1))
     if (hash.get('type') === 'recovery' && hash.get('access_token')) {
@@ -29,6 +31,10 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
             setModoRecuperacao(true)
           }
         })
+    } else {
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) setModoRecuperacao(true)
+      })
     }
   }, [])
 
