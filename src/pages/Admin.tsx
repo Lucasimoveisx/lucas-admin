@@ -21,16 +21,36 @@ import {
   type Convite,
   type Papel,
 } from '../lib/convites'
+import { consultarPortal, type DadosPortal, type BoletoPortal } from '../lib/portal'
+import {
+  extrairTextoPdf,
+  interpretarTexto,
+  mesclarLeituras,
+  validarDados,
+  linhasRevisao,
+  rotuloTipoDocumento,
+  type DadosMesclados,
+} from '../lib/contratosPdf'
+import {
+  listarAnexos,
+  enviarAnexo,
+  baixarAnexo,
+  excluirAnexo,
+  erroAnexoAmigavel,
+  ROTULO_TIPO_ANEXO,
+  type AnexoContrato,
+  type TipoAnexo,
+} from '../lib/anexos'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Imóveis', 'Contratos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Acessos / Convites', 'Auditoria'] as const
+const ABAS = ['Visão Geral', 'Imóveis', 'Contratos', 'Anexos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
 
 // Rótulo curto das abas no celular (<640px): só a primeira palavra.
 const ROTULO_CURTO: Record<string, string> = {
   'Visão Geral': 'Visão',
   'Boletos & Pix': 'Boletos',
   'Backup & Segurança': 'Backup',
-  'Acessos / Convites': 'Acessos',
+  'Gerenciador de acessos': 'Acessos',
 }
 
 // Rótulos em português das colunas das tabelas (nunca o nome técnico do banco).
@@ -102,6 +122,10 @@ const ROTULO_COLUNA: Record<string, string> = {
   titular_nome: 'Titular',
   padrao: 'Padrão',
   contrato_id: 'Contrato',
+  ultimo_acesso: 'Último acesso',
+  tipo_documento: 'Documento',
+  nome_arquivo: 'Arquivo',
+  tamanho_bytes: 'Tamanho',
 }
 
 const ROTULO_TIPO_GERAL: Record<string, string> = {
@@ -173,7 +197,14 @@ function formatarCelula(coluna: string, valor: unknown): string {
     return new Date(ano, mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '')
   }
   if (coluna === 'inicio' || coluna === 'fim' || coluna === 'vencimento' || coluna === 'pago_em') return formatarData(valor)
-  if (coluna === 'created_at') return formatarDataHora(valor)
+  if (coluna === 'created_at' || coluna === 'ultimo_acesso') return formatarDataHora(valor)
+  if (coluna === 'tamanho_bytes') {
+    const kb = Number(valor) / 1024
+    if (!Number.isFinite(kb) || kb <= 0) return '—'
+    return kb >= 1024
+      ? `${(kb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`
+      : `${Math.max(1, Math.round(kb))} KB`
+  }
   if (typeof valor === 'boolean') return valor ? 'Sim' : 'Não'
   return String(valor)
 }
@@ -326,19 +357,24 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   function limparMensagens() { setMsg(''); setErro('') }
 
   async function carregar() {
-    const [i, c, co, b, ch, cs, a, au, cfg, cr, rp] = await Promise.all([
+    const [i, c, co, b, ch, cs, au, cfg, cr, rp] = await Promise.all([
       supabase.from('imoveis').select('*').order('id'),
       supabase.from('contratos').select('*').order('id'),
       supabase.from('cobrancas').select('*').order('vencimento'),
       supabase.from('boletos').select('*').order('id'),
       supabase.from('chamados').select('*').order('id'),
       supabase.from('contas_consumo').select('*').order('id'),
-      supabase.from('profiles').select('id,nome,email,telefone,papel,responsavel,ativo'),
       supabase.from('auditoria').select('*').order('id', { ascending: false }).limit(50),
       supabase.from('config_lembretes').select('*').limit(1).single(),
       supabase.from('contas_recebimento').select('*').order('id'),
       supabase.from('repasses').select('*').order('competencia', { ascending: false }),
     ])
+    // Perfis com último acesso (migration 0005); sem ela, busca sem a coluna.
+    let perfis = await supabase.from('profiles').select('id,nome,email,telefone,papel,responsavel,ativo,ultimo_acesso')
+    if (perfis.error && /ultimo_acesso/i.test(perfis.error.message)) {
+      perfis = await supabase.from('profiles').select('id,nome,email,telefone,papel,responsavel,ativo')
+    }
+    const a = perfis
     setImoveis((i.data ?? []) as Row[]); setContratos((c.data ?? []) as Row[])
     setCobrancas((co.data ?? []) as Row[]); setBoletos((b.data ?? []) as Row[])
     setChamados((ch.data ?? []) as Row[]); setConsumo((cs.data ?? []) as Row[])
@@ -349,6 +385,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     // (A falta de linha em config_lembretes é normal no começo e não conta aqui.)
     const falhas = [i, c, co, b, ch, cs, a, au, cr, rp].filter((r) => r.error)
     if (falhas.length) setErro('Não consegui carregar os dados do banco. Verifique a internet e recarregue a página.')
+    void carregarAnexos()
     try {
       setConvites(await listarConvites())
     } catch {
@@ -1031,6 +1068,226 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     carregar()
   }
 
+  // --- Anexos de contrato (pasta da inquilina, só admin vê) ---
+  const [anexos, setAnexos] = useState<AnexoContrato[]>([])
+  const [anexosProntos, setAnexosProntos] = useState(false)
+  const [anexoTipo, setAnexoTipo] = useState<TipoAnexo>('locacao')
+  const [anexoInquilino, setAnexoInquilino] = useState('')
+  const [anexoContratoId, setAnexoContratoId] = useState('')
+  const [anexoArquivo, setAnexoArquivo] = useState<File | null>(null)
+  const [lendoPdf, setLendoPdf] = useState(false)
+  const [revisao, setRevisao] = useState<DadosMesclados | null>(null)
+  const [revisaoOrigem, setRevisaoOrigem] = useState<{ nome: string; arquivo: File | null; anexo: AnexoContrato | null } | null>(null)
+
+  async function carregarAnexos() {
+    try {
+      setAnexos(await listarAnexos())
+      setAnexosProntos(true)
+    } catch {
+      setAnexos([])
+      setAnexosProntos(false) // tabela ainda não existe (rode a migration 0005)
+    }
+  }
+
+  /** Lê o PDF no navegador e mostra a revisão. Nada é salvo aqui. */
+  async function lerPdf(arquivo: File, nome: string, anexo: AnexoContrato | null) {
+    limparMensagens()
+    setLendoPdf(true)
+    try {
+      const { texto, paginas } = await extrairTextoPdf(arquivo)
+      if (texto.trim().length < 50) {
+        setErro('Não consegui ler o texto deste PDF. Pode ser um PDF escaneado (foto) — nesse caso, digite os dados no formulário.')
+        return
+      }
+      const leitura = interpretarTexto(texto, paginas)
+      setRevisao(mesclarLeituras([leitura]))
+      setRevisaoOrigem({ nome, arquivo, anexo })
+      setMsg(`PDF lido: ${rotuloTipoDocumento(leitura.tipo)} (${paginas} página(s)). Confira a revisão abaixo — nada foi salvo ainda.`)
+    } catch {
+      setErro('Não consegui ler este PDF. Confira se o arquivo é um PDF válido e tente de novo.')
+    } finally {
+      setLendoPdf(false)
+    }
+  }
+
+  async function enviarELerAnexo(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    if (!anexoArquivo) return setErro('Escolha o arquivo PDF do contrato.')
+    if (!anexoArquivo.name.toLowerCase().endsWith('.pdf') && anexoArquivo.type !== 'application/pdf') {
+      return setErro('O arquivo precisa ser um PDF.')
+    }
+    if (!anexoInquilino.trim()) return setErro('Informe o nome da inquilina (é a pasta onde o arquivo fica guardado).')
+    await lerPdf(anexoArquivo, anexoArquivo.name, null)
+  }
+
+  async function lerAnexoSalvo(anexo: AnexoContrato) {
+    limparMensagens()
+    setLendoPdf(true)
+    try {
+      const blob = await baixarAnexo(anexo)
+      const arquivo = new File([blob], anexo.nome_arquivo, { type: 'application/pdf' })
+      const { texto, paginas } = await extrairTextoPdf(arquivo)
+      if (texto.trim().length < 50) {
+        setErro('Não consegui ler o texto deste PDF. Pode ser um PDF escaneado (foto).')
+        return
+      }
+      const leitura = interpretarTexto(texto, paginas)
+      setRevisao(mesclarLeituras([leitura]))
+      setRevisaoOrigem({ nome: anexo.nome_arquivo, arquivo, anexo })
+      setMsg(`PDF lido: ${rotuloTipoDocumento(leitura.tipo)} (${paginas} página(s)). Confira a revisão — nada foi salvo ainda.`)
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    } finally {
+      setLendoPdf(false)
+    }
+  }
+
+  /** Aplica os dados lidos aos formulários de imóvel e de contrato (rascunho). */
+  function aplicarRevisao(dados: DadosMesclados) {
+    const im = dados.imovel
+    const ct = dados.contrato
+    setImovel({
+      ...IMOVEL_VAZIO,
+      titulo: im.titulo.valor ?? '',
+      tipo: im.tipo.valor ?? 'apartamento',
+      endereco: im.endereco.valor ?? '',
+      bairro: im.bairro.valor ?? '',
+      cidade: im.cidade.valor ?? 'Jundiaí',
+      proprietario_nome: im.proprietario_nome.valor ?? '',
+      aluguel: im.aluguel.valor ?? 0,
+      condominio: im.condominio.valor ?? 0,
+      iptu_mensal: im.iptu_mensal.valor ?? 0,
+      area_privativa: im.area_privativa.valor ?? 0,
+      vagas_garagem: im.vagas_garagem.valor ?? 0,
+      quartos: 0,
+      matricula: im.matricula.valor ?? '',
+      observacao: `Importado do PDF em ${hojeISO()} — confira antes de salvar.`,
+    })
+    const existente = imoveis.find((i) => String(i.titulo).toLowerCase() === (im.titulo.valor ?? '').toLowerCase())
+    setNovoContrato({
+      ...CONTRATO_VAZIO,
+      imovel_id: existente ? String(existente.id) : '',
+      inquilino_nome: ct.inquilino_nome.valor ?? '',
+      inquilino_email: '',
+      inquilino_contato: '',
+      locador_nome: ct.locador_nome.valor ?? '',
+      inicio: ct.inicio.valor ?? '',
+      fim: ct.fim.valor ?? '',
+      dia_vencimento: ct.dia_vencimento.valor ?? 12,
+      aluguel: ct.aluguel.valor ?? 0,
+      indice: ct.indice.valor ?? 'ipca',
+      garantia: ct.garantia.valor ?? 'caucao',
+      caucao_valor: ct.caucao_valor.valor ?? 0,
+      taxa_admin_pct: ct.taxa_admin_pct.valor ?? 10,
+      taxa_a_partir_do_aluguel: ct.taxa_a_partir_do_aluguel.valor ?? 2,
+      lembretes_ativos: false,
+      observacao: `Importado do PDF em ${hojeISO()} — confira antes de salvar.`,
+    })
+    setAba('Imóveis')
+  }
+
+  /** Guarda o anexo (se ainda não foi guardado) e, se pedido, aplica aos formulários. */
+  async function salvarAnexoRevisao(aplicar: boolean) {
+    if (!revisao || !revisaoOrigem) return
+    limparMensagens()
+    try {
+      let anexo = revisaoOrigem.anexo
+      if (!anexo) {
+        if (!revisaoOrigem.arquivo) return setErro('O arquivo não está mais disponível. Escolha o PDF de novo.')
+        const tipoDetectado = revisao.leituras[0]?.tipo
+        const tipoFinal: TipoAnexo =
+          tipoDetectado === 'locacao' || tipoDetectado === 'administracao' || tipoDetectado === 'intermediacao'
+            ? tipoDetectado
+            : anexoTipo
+        anexo = await enviarAnexo({
+          arquivo: revisaoOrigem.arquivo,
+          tipo: tipoFinal,
+          inquilino_nome: anexoInquilino.trim() || revisao.contrato.inquilino_nome.valor || 'Sem inquilina',
+          contrato_id: anexoContratoId ? Number(anexoContratoId) : null,
+        })
+        await registrarAuditoria('criar', 'anexos_contrato', anexo.id, `${anexo.nome_arquivo} — ${ROTULO_TIPO_ANEXO[anexo.tipo_documento]}`)
+      }
+      if (aplicar) aplicarRevisao(revisao)
+      setRevisao(null)
+      setRevisaoOrigem(null)
+      setAnexoArquivo(null)
+      setMsg(
+        aplicar
+          ? 'Anexo guardado e dados aplicados aos formulários. Confira e salve o imóvel na aba Imóveis; depois escolha o imóvel no contrato e salve.'
+          : 'Anexo guardado na pasta da inquilina.',
+      )
+      carregarAnexos()
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    }
+  }
+
+  async function baixarAnexoClick(anexo: AnexoContrato) {
+    limparMensagens()
+    try {
+      const blob = await baixarAnexo(anexo)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = anexo.nome_arquivo
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    }
+  }
+
+  async function excluirAnexoClick(anexo: AnexoContrato) {
+    if (!confirm(`Excluir o anexo ${anexo.nome_arquivo}? O arquivo sai do armazenamento.`)) return
+    limparMensagens()
+    try {
+      await excluirAnexo(anexo)
+      await registrarAuditoria('excluir', 'anexos_contrato', anexo.id, anexo.nome_arquivo)
+      setMsg('Anexo excluído.')
+      carregarAnexos()
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    }
+  }
+
+  // --- Pré-visualização do Portal (ver como a inquilina vê) ---
+  const [previewContrato, setPreviewContrato] = useState<Row | null>(null)
+  const [previewDados, setPreviewDados] = useState<DadosPortal | null>(null)
+  const [previewCarregando, setPreviewCarregando] = useState(false)
+  const [previewQr, setPreviewQr] = useState<Record<number, string>>({})
+
+  async function abrirPreview(c: Row) {
+    limparMensagens()
+    const codigo = String(c.codigo_portal ?? '')
+    if (!codigo) return setErro('Este contrato ainda não tem código do portal.')
+    setPreviewContrato(c)
+    setPreviewDados(null)
+    setPreviewQr({})
+    setPreviewCarregando(true)
+    try {
+      const dados = await consultarPortal(codigo)
+      if (!dados) {
+        setErro('Não consegui abrir a pré-visualização deste contrato.')
+        setPreviewContrato(null)
+        return
+      }
+      setPreviewDados(dados)
+      await registrarAuditoria('visualizar_portal', 'contratos', Number(c.id), `Pré-visualização do Portal — ${String(c.inquilino_nome)}`)
+    } catch {
+      setErro('Não consegui abrir a pré-visualização. Verifique a internet e tente de novo.')
+      setPreviewContrato(null)
+    } finally {
+      setPreviewCarregando(false)
+    }
+  }
+
+  async function mostrarQrPreview(boleto: BoletoPortal) {
+    if (!boleto.pix_copia_cola) return
+    const url = await qrCodePix(boleto.pix_copia_cola)
+    setPreviewQr((q) => ({ ...q, [boleto.id]: url }))
+  }
+
   // --- Lembretes: ajustes (o envio automático em si depende da rotina do servidor) ---
   const [configForm, setConfigForm] = useState({
     dias_antes: 5, enviar_no_dia: true, dias_depois: 1,
@@ -1280,11 +1537,46 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             vazio="Nenhum contrato. Cadastre o primeiro no formulário abaixo."
             acoes={(c) => (
               <>
+                <button className="btn-sm" onClick={() => void abrirPreview(c)}>Ver como inquilina</button>
                 <button className="btn-sm" onClick={() => prepararRenovacao(c)}>Renovar</button>
                 {c.status === 'ativo' && <button className="btn-sm btn-danger" onClick={() => abrirEncerramento(c)}>Encerrar</button>}
               </>
             )}
           />
+          {previewContrato && (
+            <div className="painel">
+              <h3>Pré-visualização do Portal — {String(previewContrato.inquilino_nome)}</h3>
+              <p className="aviso">É assim que a inquilina vê o Portal. Somente leitura: aqui você NÃO paga, NÃO abre chamado e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
+              {previewCarregando && <p className="carregando">Carregando a visão da inquilina…</p>}
+              {previewDados && (
+                <>
+                  <p className="muted">{String(previewDados.contrato.imovel_titulo)} — {String(previewDados.contrato.imovel_endereco)} — aluguel {formatarReais(Number(previewDados.contrato.aluguel))} — vence dia {String(previewDados.contrato.dia_vencimento)} — de {formatarData(previewDados.contrato.inicio)} a {formatarData(previewDados.contrato.fim)}</p>
+                  <h3>Cobranças que ela vê</h3>
+                  {previewDados.cobrancas.length === 0 ? <p className="muted">Nenhuma cobrança.</p> : previewDados.cobrancas.map((cb) => (
+                    <div key={cb.id} className="card" style={{ marginBottom: 12 }}>
+                      <p>{String(cb.descricao)} — {formatarReais(Number(cb.valor))} — vence {formatarData(cb.vencimento)} — {String(cb.status)}</p>
+                      {previewDados.boletos.filter((b) => b.cobranca_id === cb.id).map((b) => (
+                        <div key={b.id}>
+                          <p><strong>Pix copia e cola:</strong></p>
+                          <code>{String(b.pix_copia_cola)}</code>
+                          <p><button onClick={() => void mostrarQrPreview(b)}>Mostrar QR Code</button></p>
+                          {previewQr[b.id] && <img className="qr-img" src={previewQr[b.id]} alt="QR Code Pix" />}
+                          <p className="aviso">Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                  <h3>Chamados que ela vê</h3>
+                  {previewDados.chamados.length === 0 ? <p className="muted">Nenhum chamado aberto.</p> : previewDados.chamados.map((ch) => (
+                    <p key={ch.id}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+                  ))}
+                </>
+              )}
+              <div className="acao-linha">
+                <button onClick={() => { setPreviewContrato(null); setPreviewDados(null); setPreviewQr({}) }}>Fechar pré-visualização</button>
+              </div>
+            </div>
+          )}
           {encerrando && (
             <div className="painel">
               <h3>Encerrar contrato — {String(encerrando.inquilino_nome)}</h3>
@@ -1352,6 +1644,105 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
             <button type="submit">Aplicar reajuste</button>
           </form>
+        </section>
+      )}
+
+      {aba === 'Anexos' && (
+        <section>
+          <h2 className="page-title">Anexos de contrato</h2>
+          <p className="muted">Pasta da inquilina: só você (administração) vê estes arquivos. Nem o proprietário, nem a inquilina, nem o Portal veem os anexos. O PDF é lido neste aparelho — nada vai para serviços externos.</p>
+          {!anexosProntos && (
+            <p className="erro-box">A pasta de anexos ainda não foi criada no banco — rode a migration 0005 no Supabase (SQL Editor). Enquanto isso, a leitura do PDF abaixo continua funcionando, mas o arquivo não será guardado.</p>
+          )}
+          <h3>Ler um contrato em PDF</h3>
+          <p className="muted">Escolha o PDF, o sistema lê e mostra a revisão. Nada é salvo sem você confirmar. PDF escaneado (foto) não dá para ler.</p>
+          <form onSubmit={(e) => void enviarELerAnexo(e)} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+            <label>Tipo do documento
+              <select value={anexoTipo} onChange={(e) => setAnexoTipo(e.target.value as TipoAnexo)}>
+                <option value="locacao">Locação</option>
+                <option value="administracao">Administração</option>
+                <option value="intermediacao">Intermediação</option>
+                <option value="outro">Outro</option>
+              </select>
+            </label>
+            <label>Inquilina (nome completo — é a pasta onde o arquivo fica)
+              <input required placeholder="Ex.: Suelyn Damaceno da Silva" value={anexoInquilino} onChange={(e) => setAnexoInquilino(e.target.value)} list="lista-inquilinas" />
+              <datalist id="lista-inquilinas">
+                {[...new Set(contratos.map((c) => String(c.inquilino_nome)))].map((n) => <option key={n} value={n} />)}
+              </datalist>
+            </label>
+            <label>Vincular ao contrato (opcional)
+              <select value={anexoContratoId} onChange={(e) => { setAnexoContratoId(e.target.value); const ct = contratos.find((c) => String(c.id) === e.target.value); if (ct) setAnexoInquilino(String(ct.inquilino_nome)) }}>
+                <option value="">Sem vínculo (ainda)</option>
+                {contratos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+              </select>
+            </label>
+            <label>Arquivo PDF <input type="file" accept="application/pdf,.pdf" onChange={(e) => setAnexoArquivo(e.target.files?.[0] ?? null)} /></label>
+            <button type="submit" disabled={lendoPdf}>{lendoPdf ? 'Lendo o PDF…' : 'Ler o PDF e revisar'}</button>
+          </form>
+          {revisao && revisaoOrigem && (
+            <div className="painel">
+              <h3>Revisão da leitura — {revisaoOrigem.nome}</h3>
+              <p className="muted">Documentos lidos: {revisao.leituras.map((l) => rotuloTipoDocumento(l.tipo)).join(', ')}.</p>
+              <ul className="section-list">
+                {validarDados(revisao).map((v, i) => (
+                  <li key={i}>{v.nivel === 'ok' ? '✓' : v.nivel === 'aviso' ? '⚠' : '✕'} {v.texto}</li>
+                ))}
+              </ul>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Campo</th><th>Valor lido</th><th>Fonte</th></tr></thead>
+                  <tbody>
+                    {linhasRevisao(revisao).map((linha, i) => (
+                      <tr key={i}>
+                        <td>{linha.secao} — {linha.rotulo}</td>
+                        <td>{linha.faltando ? <span className="erro">Não encontrado — digite no formulário</span> : linha.valor}</td>
+                        <td>{linha.fonte ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="muted">A intermediação é só conferência — a comissão não é salva no sistema (não há cadastro de comissão).</p>
+              <div className="acao-linha">
+                <button className="btn-gold" onClick={() => void salvarAnexoRevisao(true)}>Salvar anexo e aplicar aos formulários</button>
+                <button onClick={() => void salvarAnexoRevisao(false)}>Salvar só o anexo</button>
+                <button onClick={() => { setRevisao(null); setRevisaoOrigem(null) }}>Descartar</button>
+              </div>
+            </div>
+          )}
+          <h3>Pastas das inquilinas</h3>
+          {anexos.length === 0 ? (
+            <p className="muted">Nenhum anexo guardado ainda. Leia um PDF acima para guardar o primeiro.</p>
+          ) : (
+            [...new Set(anexos.map((a) => a.inquilino_nome))].map((nome) => (
+              <div key={nome}>
+                <h3>{nome}</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>Documento</th><th>Arquivo</th><th>Tamanho</th><th>Guardado em</th><th>Ações</th></tr></thead>
+                    <tbody>
+                      {anexos.filter((a) => a.inquilino_nome === nome).map((a) => (
+                        <tr key={a.id}>
+                          <td>{ROTULO_TIPO_ANEXO[a.tipo_documento]}</td>
+                          <td>{a.nome_arquivo}</td>
+                          <td>{formatarCelula('tamanho_bytes', a.tamanho_bytes)}</td>
+                          <td>{formatarDataHora(a.created_at)}</td>
+                          <td>
+                            <div className="acao-linha">
+                              <button className="btn-sm" onClick={() => void baixarAnexoClick(a)}>Baixar</button>
+                              <button className="btn-sm" onClick={() => void lerAnexoSalvo(a)}>Ler e preencher</button>
+                              <button className="btn-sm btn-danger" onClick={() => void excluirAnexoClick(a)}>Excluir</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))
+          )}
         </section>
       )}
 
@@ -1691,9 +2082,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
-      {aba === 'Acessos / Convites' && (
+      {aba === 'Gerenciador de acessos' && (
         <section>
-          <h2 className="page-title">Acessos / Convites</h2>
+          <h2 className="page-title">Gerenciador de acessos</h2>
+          <p className="muted">Todos os acessos num só lugar: quem entra, com qual papel, se está ativo e quando entrou pela última vez. Daqui você reenvia convite, reenvia o e-mail de redefinição de senha e ativa ou desativa um acesso — sem precisar abrir outra tela.</p>
           <h3>Gerar convite — a pessoa cria a própria conta</h3>
           <p className="muted">Você não precisa criar a conta de ninguém: gere o código, mande o link, e a pessoa cria e-mail e senha sozinha. O código vale 7 dias e só pode ser usado uma vez.</p>
           <form onSubmit={gerarConvite} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
@@ -1760,7 +2152,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <h3>Acessos já criados</h3>
           <Tabela
             linhas={acessos}
-            colunas={['nome', 'email', 'telefone', 'papel', 'responsavel', 'ativo']}
+            colunas={['nome', 'email', 'telefone', 'papel', 'responsavel', 'ativo', 'ultimo_acesso']}
             vazio="Nenhum acesso além do seu."
             acoes={(a) => (
               <>
@@ -1771,7 +2163,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </>
             )}
           />
-          <p className="muted">Quem esquecer a senha pede ao responsável, que envia o e-mail de redefinição pelo botão ao lado do nome. O primeiro acesso (Lucas, responsável) é criado no Supabase — depois disso, todo mundo entra por convite.</p>
+          <p className="muted">Quem esquecer a senha pede ao responsável, que envia o e-mail de redefinição pelo botão ao lado do nome. Trocar a senha de outra pessoa diretamente não é possível daqui — isso exigiria uma função no servidor (Edge Function) com a chave de serviço, que nunca vai para o navegador.</p>
+          <p className="muted">O primeiro acesso (Lucas, responsável) é criado no Supabase — depois disso, todo mundo entra por convite. Quem não tem acesso não consegue entrar: o acesso inativo é bloqueado na tela de login.</p>
         </section>
       )}
 

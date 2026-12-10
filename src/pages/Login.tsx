@@ -86,6 +86,13 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
       return
     }
     onLogin(perfil as Profile)
+    // Registra o último acesso (migration 0005). Se a coluna ainda não
+    // existir, o erro é ignorado — o login continua normal.
+    supabase
+      .from('profiles')
+      .update({ ultimo_acesso: new Date().toISOString() })
+      .eq('id', data.user.id)
+      .then(() => {})
     navigate(perfil.papel === 'admin' ? '/admin' : perfil.papel === 'locador' ? '/locador' : '/inquilino')
   }
 
@@ -126,7 +133,7 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
             <div className="auth-links">
               <a href="/cadastro">Recebi um código de convite — criar minha conta</a>
               <a href="/portal">Sou inquilino(a) — entrar no Portal com o código do contrato</a>
-              <p className="muted">Esqueceu a senha? Peça ao responsável, que redefine na aba Acessos.</p>
+              <p className="muted">Esqueceu a senha? Peça ao responsável, que redefine no Gerenciador de acessos.</p>
             </div>
           </>
         )}
