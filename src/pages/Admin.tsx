@@ -1712,6 +1712,61 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setPreviewQr((q) => ({ ...q, [boleto.id]: url }))
   }
 
+  // --- Pré-visualização da área do locador (ver como o proprietário vê) ---
+  // Mesmo padrão da prévia da inquilina: só leitura, sessão continua sendo
+  // a do admin, e a visualização é registrada na auditoria. O locador_id
+  // só é preenchido quando o proprietário aceita o convite (migration
+  // 0002); enquanto ele não vincula a conta, a prévia mostra só este
+  // contrato — que é o que ele vai ver quando vincular — e avisa isso.
+  type DadosPreviewLocador = {
+    imoveis: Row[]
+    contratos: Row[]
+    repasses: Row[]
+    chamados: Row[]
+    locadorVinculado: boolean
+  }
+  const [previewLocadorContrato, setPreviewLocadorContrato] = useState<Row | null>(null)
+  const [previewLocadorDados, setPreviewLocadorDados] = useState<DadosPreviewLocador | null>(null)
+  const [previewLocadorCarregando, setPreviewLocadorCarregando] = useState(false)
+
+  async function abrirPreviewLocador(c: Row) {
+    limparMensagens()
+    setPreviewLocadorContrato(c)
+    setPreviewLocadorDados(null)
+    setPreviewLocadorCarregando(true)
+    try {
+      const locadorId = String(c.locador_id ?? '').trim()
+      let imoveis: Row[] = []
+      let contratos: Row[] = []
+      if (locadorId) {
+        const { data: im } = await supabase.from('imoveis').select('*').eq('proprietario_id', locadorId)
+        imoveis = (im ?? []) as Row[]
+        const { data: ct } = await supabase.from('contratos').select('*').eq('locador_id', locadorId)
+        contratos = (ct ?? []) as Row[]
+      } else {
+        const { data: im } = await supabase.from('imoveis').select('*').eq('id', Number(c.imovel_id))
+        imoveis = (im ?? []) as Row[]
+        contratos = [c]
+      }
+      const ids = contratos.map((ct) => Number(ct.id))
+      let repasses: Row[] = []
+      let chamados: Row[] = []
+      if (ids.length) {
+        const { data: rp } = await supabase.from('repasses').select('*').in('contrato_id', ids)
+        repasses = (rp ?? []) as Row[]
+        const { data: ch } = await supabase.from('chamados').select('*').in('contrato_id', ids)
+        chamados = (ch ?? []) as Row[]
+      }
+      setPreviewLocadorDados({ imoveis, contratos, repasses, chamados, locadorVinculado: Boolean(locadorId) })
+      await registrarAuditoria('visualizar_locador', 'contratos', Number(c.id), `Pré-visualização da área do locador — ${String(c.locador_nome)}`)
+    } catch {
+      setErro('Não consegui abrir a pré-visualização. Verifique a internet e tente de novo.')
+      setPreviewLocadorContrato(null)
+    } finally {
+      setPreviewLocadorCarregando(false)
+    }
+  }
+
   // --- Lembretes: ajustes (o envio automático em si depende da rotina do servidor) ---
   const [configForm, setConfigForm] = useState({
     dias_antes: 5, enviar_no_dia: true, dias_depois: 1,
@@ -2215,6 +2270,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             acoes={(c) => (
               <>
                 {ehLocacao(c) && c.status === 'ativo' && <button className="btn-sm" onClick={() => void abrirPreview(c)}>Ver como inquilina</button>}
+                {ehLocacao(c) && (c.status === 'ativo' || c.status === 'aguardando_chaves') && <button className="btn-sm" onClick={() => void abrirPreviewLocador(c)}>Ver como proprietário</button>}
                 {c.status !== 'encerrado' && (
                   <label className="check" title={c.status === 'ativo' ? 'Desligar: volta para aguardando chaves' : 'Ligar na entrega das chaves'}>
                     <input type="checkbox" checked={c.status === 'ativo'} onChange={() => void alternarAtivoContrato(c)} /> Ativo
@@ -2256,6 +2312,40 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               )}
               <div className="acao-linha">
                 <button onClick={() => { setPreviewContrato(null); setPreviewDados(null); setPreviewQr({}) }}>Fechar pré-visualização</button>
+              </div>
+            </div>
+          )}
+          {previewLocadorContrato && (
+            <div className="painel">
+              <h3>Pré-visualização da área do proprietário — {String(previewLocadorContrato.locador_nome)}</h3>
+              <p className="aviso">É assim que o proprietário vê a área dele. Somente leitura: aqui você NÃO edita, NÃO cria e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
+              {previewLocadorCarregando && <p className="carregando">Carregando a visão do proprietário…</p>}
+              {previewLocadorDados && (
+                <>
+                  {!previewLocadorDados.locadorVinculado && (
+                    <p className="aviso">Este contrato ainda não tem proprietário vinculado (a conta dele ainda não foi criada). A prévia mostra o que ele vai ver quando vincular a conta pelo convite.</p>
+                  )}
+                  <h3>Meus imóveis</h3>
+                  {previewLocadorDados.imoveis.length === 0 ? <p className="muted">Nenhum imóvel vinculado ao seu acesso.</p> : previewLocadorDados.imoveis.map((i) => (
+                    <p key={Number(i.id)}>{String(i.titulo)} — {String(i.endereco)} — aluguel {formatarReais(Number(i.aluguel))}</p>
+                  ))}
+                  <h3>Meus contratos</h3>
+                  {previewLocadorDados.contratos.length === 0 ? <p className="muted">Nenhum contrato vinculado ao seu acesso.</p> : previewLocadorDados.contratos.map((ct) => (
+                    <p key={Number(ct.id)}>{String(ct.inquilino_nome)} — aluguel {formatarReais(Number(ct.aluguel))} — vence dia {String(ct.dia_vencimento)} — de {formatarData(ct.inicio)} a {formatarData(ct.fim)} — {String(ct.status)}</p>
+                  ))}
+                  <h3>Demonstrativos mensais</h3>
+                  <p className="muted">O aluguel é pago direto a você. Aqui você vê o demonstrativo do mês e a taxa devida à administração (10% só a partir do 2º aluguel recebido).</p>
+                  {previewLocadorDados.repasses.length === 0 ? <p className="muted">Nenhum demonstrativo registrado.</p> : previewLocadorDados.repasses.map((r) => (
+                    <p key={Number(r.id)}>{String(r.competencia)} — recebido {formatarReais(Number(r.bruto))} — taxa {formatarReais(Number(r.taxa_valor))} — líquido {formatarReais(Number(r.liquido))}{r.pago_em ? ` — taxa paga em ${formatarData(r.pago_em)}` : ' — taxa a pagar'}</p>
+                  ))}
+                  <h3>Chamados dos meus imóveis</h3>
+                  {previewLocadorDados.chamados.length === 0 ? <p className="muted">Nenhum chamado.</p> : previewLocadorDados.chamados.map((ch) => (
+                    <p key={Number(ch.id)}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+                  ))}
+                </>
+              )}
+              <div className="acao-linha">
+                <button onClick={() => { setPreviewLocadorContrato(null); setPreviewLocadorDados(null) }}>Fechar pré-visualização</button>
               </div>
             </div>
           )}
