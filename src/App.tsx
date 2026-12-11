@@ -33,7 +33,7 @@ export default function App() {
     setSemPerfil(false)
   }
 
-  if (carregando) return <p style={{ padding: 24 }}>Carregando…</p>
+  if (carregando) return <p className="pagina-simples">Carregando…</p>
 
   return (
     <BrowserRouter>
@@ -64,7 +64,7 @@ export default function App() {
             />
           }
         />
-        <Route path="*" element={<p style={{ padding: 24 }}>Página não encontrada. <a href="/login">Voltar ao login</a></p>} />
+        <Route path="*" element={<p className="pagina-simples">Página não encontrada. <a href="/login">Voltar ao login</a></p>} />
       </Routes>
     </BrowserRouter>
   )

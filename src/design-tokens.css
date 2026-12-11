@@ -1,0 +1,154 @@
+/* Design tokens — Lucas Imóveis X (Administração de Locações)
+ *
+ * Fundação do visual: a identidade é a mesma (verde-escuro + dourado +
+ * creme, do site da Laser e do painel atual), só refinada. Todas as
+ * cores, espaçamentos, raios, sombras e tamanhos de toque vivem aqui,
+ * para as páginas não repetirem valores soltos. O tema escuro segue o
+ * sistema do aparelho (prefers-color-scheme), como já era.
+ *
+ * Como usar: os componentes usam var(--...). Nada de cor solta no CSS
+ * das páginas — se precisar de uma cor nova, crie o token aqui.
+ */
+
+:root {
+  /* ---- Marca (identidade Lucas Imóveis X) ---- */
+  --teal-900: #0c2b33;
+  --teal-800: #123a44;
+  --teal-700: #17505c;
+  --gold: #b98a1f;
+  --gold-strong: #9a7414;
+  --gold-soft: #e8d9ac;
+
+  /* ---- Superfícies ---- */
+  --bg: #f4f1ea;
+  --surface: #fffdf7;
+  --surface-elevated: #ffffff;
+  --surface-muted: #efeadd;
+  --border: #ddd6c7;
+  --border-strong: #c9c0ab;
+  --row-alt: #faf7ef;
+  --row-hover: #f3ecdb;
+
+  /* ---- Texto ---- */
+  --text: #16282e;
+  --text-muted: #5c6b70;
+
+  /* ---- Cabeçalho ---- */
+  --header: var(--teal-900);
+  --header-text: #fffdf7;
+
+  /* ---- Semântico ---- */
+  --danger: #a83226;
+  --danger-strong: #8a271c;
+  --success: #2e7d4f;
+  --warn: #b25e09;
+  --info: #146c7d;
+
+  /* ---- Selos de estado (fundo / texto / borda) ---- */
+  --st-ok-bg: #e3f2e8;
+  --st-ok-text: #1e6b3c;
+  --st-ok-border: #b5dcc2;
+  --st-aviso-bg: #fdf0d5;
+  --st-aviso-text: #8a5200;
+  --st-aviso-border: #f0d48a;
+  --st-perigo-bg: #fbe9e5;
+  --st-perigo-text: #8f2a1d;
+  --st-perigo-border: #f0bcb2;
+  --st-info-bg: #e0f0f2;
+  --st-info-text: #0f5b66;
+  --st-info-border: #b3d9de;
+  --st-neutro-bg: #ece9e0;
+  --st-neutro-text: #5c6b70;
+  --st-neutro-border: #d5cfbf;
+
+  /* ---- Forma ---- */
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* ---- Sombras ---- */
+  --shadow-sm: 0 1px 2px rgba(22, 40, 46, 0.06);
+  --shadow: 0 1px 3px rgba(22, 40, 46, 0.08), 0 4px 14px rgba(22, 40, 46, 0.06);
+  --shadow-lg: 0 2px 6px rgba(22, 40, 46, 0.1), 0 10px 28px rgba(22, 40, 46, 0.12);
+
+  /* ---- Espaçamento ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* ---- Tipografia ---- */
+  --sans: 'Sora', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 28px;
+
+  /* ---- Interação ---- */
+  --tap-min: 44px; /* altura mínima de toque no celular */
+  --tap-sm: 36px;
+  --focus-ring: 0 0 0 3px rgba(185, 138, 31, 0.35);
+  --dur: 0.15s;
+
+  /* ---- Layout ---- */
+  --content-max: 1152px;
+  --content-max-wide: 1280px;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #081a1f;
+    --surface: #0e2429;
+    --surface-elevated: #122b31;
+    --surface-muted: #123038;
+    --border: #24444c;
+    --border-strong: #33565f;
+    --row-alt: #0c2025;
+    --row-hover: #14333b;
+
+    --text: #eef3ec;
+    --text-muted: #9db3b0;
+
+    --gold: #c9a227;
+    --gold-strong: #d9b23a;
+    --gold-soft: #3a2f10;
+    --danger: #e07856;
+    --danger-strong: #f08a6d;
+    --success: #6fc491;
+    --warn: #e0a34a;
+    --info: #6fc3d2;
+
+    --st-ok-bg: #14301f;
+    --st-ok-text: #7fd3a1;
+    --st-ok-border: #2a5a3c;
+    --st-aviso-bg: #3a2c10;
+    --st-aviso-text: #f0c46a;
+    --st-aviso-border: #6b5316;
+    --st-perigo-bg: #3a1d18;
+    --st-perigo-text: #f09a82;
+    --st-perigo-border: #6b352a;
+    --st-info-bg: #12333a;
+    --st-info-text: #8fd3de;
+    --st-info-border: #26565f;
+    --st-neutro-bg: #1d2f34;
+    --st-neutro-text: #a9bdb9;
+    --st-neutro-border: #33565f;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.4);
+
+    --focus-ring: 0 0 0 3px rgba(201, 162, 39, 0.4);
+
+    color-scheme: dark;
+  }
+}
