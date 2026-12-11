@@ -258,6 +258,7 @@ function erroAmigavel(err: unknown, padrao: string): string {
   const m = textoErro(err)
   if (/row-level security/i.test(m)) return 'Sem permissão para salvar. Fale com o responsável.'
   if (/duplicate key|23505/.test(m)) return 'Já existe um registro com esses dados.'
+  if (/foreign key|violates foreign key|23503/.test(m)) return 'Não é possível excluir: há registros vinculados a este item.'
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão. Verifique a internet e tente de novo.'
   return m || padrao
 }
@@ -774,6 +775,26 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     }
     await registrarAuditoria(atual ? 'desativar' : 'ativar', 'imoveis', Number(imovelRow.id), `${String(imovelRow.titulo)} — ${atual ? 'inativo' : 'ativo'}`)
     setMsg(`Imóvel ${atual ? 'desativado' : 'ativado'}: ${String(imovelRow.titulo)}.`)
+    carregar()
+  }
+
+  // Excluir imóvel: só sem contrato vinculado (qualquer status — ativo,
+  // aguardando chaves ou encerrado). A trava é conferida aqui na tela e
+  // o banco também bloqueia (contratos.imovel_id é on delete restrict).
+  // Convites e tarefas da agenda que apontem para o imóvel perdem só o
+  // vínculo (on delete set null) — nada é apagado em cascata.
+  async function excluirImovel(imovelRow: Row) {
+    const titulo = String(imovelRow.titulo)
+    const temContrato = contratos.some((ct) => Number(ct.imovel_id) === Number(imovelRow.id))
+    if (temContrato) {
+      return setErro(`O imóvel "${titulo}" tem contrato vinculado e não pode ser excluído.`)
+    }
+    if (!confirm(`Excluir o imóvel "${titulo}"? Essa ação não pode ser desfeita.`)) return
+    limparMensagens()
+    const { error } = await supabase.from('imoveis').delete().eq('id', Number(imovelRow.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui excluir o imóvel.'))
+    await registrarAuditoria('excluir', 'imoveis', Number(imovelRow.id), titulo)
+    setMsg(`Imóvel excluído: ${titulo}.`)
     carregar()
   }
 
@@ -2150,9 +2171,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="muted">Cadastre cada imóvel com o tipo certo — apartamento, casa, galpão, terreno… Depois do imóvel, o próximo passo é o contrato, na aba Contratos.</p>
           <Tabela linhas={imoveis} colunas={['id', 'titulo', 'tipo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'area_privativa', 'ativo', 'status']} vazio="Nenhum imóvel cadastrado. Use o formulário abaixo para cadastrar o primeiro."
             acoes={(i) => (
-              <label className="check" title={i.ativo !== false ? 'Desligar: o imóvel fica marcado como inativo' : 'Ligar: o imóvel volta a ativo'}>
-                <input type="checkbox" checked={i.ativo !== false} onChange={() => void alternarAtivoImovel(i)} /> Ativo
-              </label>
+              <>
+                <label className="check" title={i.ativo !== false ? 'Desligar: o imóvel fica marcado como inativo' : 'Ligar: o imóvel volta a ativo'}>
+                  <input type="checkbox" checked={i.ativo !== false} onChange={() => void alternarAtivoImovel(i)} /> Ativo
+                </label>
+                <button className="btn-sm btn-danger" onClick={() => void excluirImovel(i)}>Excluir</button>
+              </>
             )}
           />
           <h3>Cadastrar imóvel</h3>
