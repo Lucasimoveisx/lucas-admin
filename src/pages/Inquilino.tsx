@@ -4,6 +4,7 @@ import { registrarAuditoria } from '../lib/auditoria'
 import { qrCodePix } from '../lib/qrcode'
 import { gerarCodigoConvite } from '../lib/convites'
 import { formatarReais, formatarData, hojeISO } from '../lib/formatar'
+import StatusBadge from '../components/StatusBadge'
 
 // Área do inquilino (login): só o próprio contrato, cobranças com Pix e chamados.
 export default function Inquilino({ perfil, onSair }: { perfil: Profile; onSair: () => void }) {
@@ -94,10 +95,11 @@ export default function Inquilino({ perfil, onSair }: { perfil: Profile; onSair:
         <section>
           <h3>Minhas cobranças</h3>
           {cobrancas.map((c) => (
-            <div key={c.id as number} className="card" style={{ marginBottom: 12 }}>
-              <p>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {formatarData(c.vencimento)} — {String(c.status)}</p>
+            <div key={c.id as number} className="card cobranca-card">
+              <p className="cobranca-topo"><span>{String(c.descricao)}</span><span className="cobranca-valor">{formatarReais(Number(c.valor))}</span></p>
+              <p className="cobranca-detalhe">Vence {formatarData(c.vencimento)} • <StatusBadge valor={String(c.status)} /></p>
               {boletos.filter((b) => b.cobranca_id === c.id).map((b) => (
-                <div key={b.id as number}>
+                <div key={b.id as number} className="pix-bloco">
                   <p><strong>Pix copia e cola:</strong></p>
                   <code>{String(b.pix_copia_cola)}</code>
                   <p><button onClick={() => void mostrarQr(b)}>Mostrar QR Code</button></p>
@@ -111,11 +113,11 @@ export default function Inquilino({ perfil, onSair }: { perfil: Profile; onSair:
         </section>
         <section>
           <h3>Meus chamados</h3>
-          {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</p>)}
+          {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — <StatusBadge valor={String(c.status)} /></p>)}
           {chamados.length === 0 && <p className="muted">Nenhum chamado aberto.</p>}
           <h3>Abrir chamado</h3>
           <p className="muted">Conte o problema que a administração classifica de quem é a responsabilidade e direciona.</p>
-          <form onSubmit={abrirChamado} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={abrirChamado} className="form-grid form-narrow">
             <label>Contrato
               <select required value={novoChamado.contrato_id} onChange={(e) => setNovoChamado({ ...novoChamado, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
