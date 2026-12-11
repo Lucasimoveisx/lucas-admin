@@ -56,6 +56,7 @@ import Agenda from './Agenda'
 import DocumentosFinanceiros from './DocumentosFinanceiros'
 import Notificacoes from './Notificacoes'
 import AgendaContatos from './AgendaContatos'
+import Seguros from './Seguros'
 import { contarNaoLidas } from '../lib/notificacoes'
 import {
   gerarEventosAutomaticos,
@@ -65,7 +66,7 @@ import {
 } from '../lib/agenda'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Agenda', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
+const ABAS = ['Visão Geral', 'Agenda', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria', 'Seguros'] as const
 
 // Abas de uso diário (primeira linha da navegação); as demais caem na
 // segunda linha sozinhas — uma aba nova não precisa de ajuste aqui.
@@ -405,6 +406,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [acessos, setAcessos] = useState<Row[]>([])
   const [convites, setConvites] = useState<Convite[]>([])
   const [auditoria, setAuditoria] = useState<Row[]>([])
+  const [seguros, setSeguros] = useState<Row[]>([])
   const [config, setConfig] = useState<Row | null>(null)
   const [historicoEnvios, setHistoricoEnvios] = useState<Row[]>([])
   const [contasRecebimento, setContasRecebimento] = useState<Row[]>([])
@@ -449,6 +451,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setConfig((cfg.data ?? null) as Row | null)
     setContasRecebimento((cr.data ?? []) as Row[]); setRepasses((rp.data ?? []) as Row[])
     setHistoricoEnvios((ev.data ?? []) as Row[])
+    // Seguros (migration 0012): sem a tabela, a lista fica vazia e a aba
+    // Seguros avisa para rodar a migration — não trava o carregamento.
+    try {
+      const sg = await supabase.from('seguros').select('*').order('data_renovacao')
+      if (!sg.error) setSeguros((sg.data ?? []) as Row[])
+    } catch { /* sem a tabela, a aba Seguros avisa sozinha */ }
     // Se alguma lista não carregou, avisa — antes a tela só mostrava zeros.
     // (A falta de linha em config_lembretes é normal no começo e não conta aqui.)
     const falhas = [i, c, co, b, ch, cs, a, au, cr, rp, ev].filter((r) => r.error)
@@ -2085,7 +2093,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   // muda a data; categorias desligadas somem da lista (nada é apagado).
   const eventosAgendaBrutos = [
     ...gerarEventosAutomaticos(
-      { imoveis, contratos, cobrancas, chamados, boletos, configLembretes: config },
+      { imoveis, contratos, cobrancas, chamados, boletos, seguros, configLembretes: config },
       somarDias(hoje, -60),
       somarDias(hoje, 180),
     ),
@@ -3078,6 +3086,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <Tabela linhas={auditoria} colunas={['acao', 'entidade', 'usuario_nome', 'detalhe', 'created_at']} vazio="Nenhuma ação registrada ainda." />
         </section>
       )}
+
+      {aba === 'Seguros' && <Seguros />}
       </>
       )}
     </main>

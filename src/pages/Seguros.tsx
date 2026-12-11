@@ -1,0 +1,456 @@
+// Seguros (apólices): a apólice de cada imóvel/contrato — a do Ap 307
+// é o seguro incêndio, exigido pelo contrato de locação. Página só da
+// administração: o locador, o inquilino e o Portal nunca chegam aqui.
+// É ligada ao menu pela aba "Seguros" no Admin.tsx (a aba só renderiza
+// este componente). O botão "Ler apólice (PDF)" lê o PDF no navegador
+// (mesmo pdf.js do leitor de contratos) e mostra a revisão antes de
+// preencher o formulário — nunca inventa dado que não foi lido; o que
+// faltar fica em branco para preencher à mão. O lembrete de renovação
+// aparece na Agenda (30 dias antes, 7 dias antes e no dia).
+import { useEffect, useState, type FormEvent } from 'react'
+import { supabase } from '../lib/supabase'
+import { registrarAuditoria } from '../lib/auditoria'
+import { formatarReais, formatarData } from '../lib/formatar'
+import { rotuloTipoContrato, tipoContrato } from '../lib/imoveis'
+import {
+  listarSeguros,
+  criarSeguro,
+  atualizarSeguro,
+  baixarApolice,
+  excluirSeguro,
+  erroSeguroAmigavel,
+  lerApolice,
+  linhasRevisaoApolice,
+  diasAteRenovacao,
+  renovacoesProximas,
+  ROTULO_TIPO_SEGURO,
+  type Seguro,
+  type SeguroInput,
+  type TipoSeguro,
+  type ApoliceExtraida,
+} from '../lib/seguros'
+
+type Row = Record<string, unknown>
+
+const DIAS_AVISO_PROXIMO = 60
+
+export default function Seguros() {
+  const [imoveis, setImoveis] = useState<Row[]>([])
+  const [contratos, setContratos] = useState<Row[]>([])
+  const [seguros, setSeguros] = useState<Seguro[]>([])
+  const [prontos, setProntos] = useState(true)
+  const [carregando, setCarregando] = useState(true)
+  const [msg, setMsg] = useState('')
+  const [erro, setErro] = useState('')
+
+  // Formulário: apólice (arquivo é opcional; dá para guardar só os dados).
+  const [editandoId, setEditandoId] = useState<number | null>(null)
+  const [formContratoId, setFormContratoId] = useState('')
+  const [formImovelId, setFormImovelId] = useState('')
+  const [formSeguradora, setFormSeguradora] = useState('')
+  const [formNumero, setFormNumero] = useState('')
+  const [formTipo, setFormTipo] = useState<TipoSeguro>('incendio')
+  const [formCobertura, setFormCobertura] = useState('')
+  const [formPremio, setFormPremio] = useState('')
+  const [formInicio, setFormInicio] = useState('')
+  const [formFim, setFormFim] = useState('')
+  const [formRenovacao, setFormRenovacao] = useState('')
+  const [formObservacao, setFormObservacao] = useState('')
+  const [formArquivo, setFormArquivo] = useState<File | null>(null)
+  const [removerArquivo, setRemoverArquivo] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+
+  // Leitura do PDF da apólice.
+  const [lendoPdf, setLendoPdf] = useState(false)
+  const [leitura, setLeitura] = useState<ApoliceExtraida | null>(null)
+
+  // Lista: filtro por contrato.
+  const [filtroContratoId, setFiltroContratoId] = useState('')
+
+  function limparMensagens() { setMsg(''); setErro('') }
+
+  async function carregar() {
+    const [i, c] = await Promise.all([
+      supabase.from('imoveis').select('id,titulo').order('id'),
+      supabase.from('contratos').select('*').order('id'),
+    ])
+    setImoveis((i.data ?? []) as Row[])
+    setContratos((c.data ?? []) as Row[])
+    try {
+      setSeguros(await listarSeguros())
+      setProntos(true)
+    } catch (err) {
+      setSeguros([])
+      setProntos(false)
+      setErro(erroSeguroAmigavel(err))
+    }
+  }
+
+  useEffect(() => {
+    void (async () => { await carregar(); setCarregando(false) })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const editando = editandoId !== null ? seguros.find((s) => s.id === editandoId) : undefined
+  const segurosFiltrados = seguros.filter(
+    (s) => !filtroContratoId || Number(s.contrato_id) === Number(filtroContratoId),
+  )
+  const proximas = renovacoesProximas(seguros, DIAS_AVISO_PROXIMO)
+
+  function rotuloContrato(c: Row): string {
+    const imovel = imoveis.find((i) => Number(i.id) === Number(c.imovel_id))
+    return `${imovel ? String(imovel.titulo) : 'Imóvel'} — ${String(c.inquilino_nome)} (${rotuloTipoContrato(tipoContrato(c))})`
+  }
+
+  function rotuloSeguro(s: Seguro): string {
+    const imovel = imoveis.find((i) => Number(i.id) === Number(s.imovel_id))
+    const contrato = contratos.find((c) => Number(c.id) === Number(s.contrato_id))
+    if (contrato) return rotuloContrato(contrato)
+    if (imovel) return String(imovel.titulo)
+    return 'Sem vínculo'
+  }
+
+  function limparFormulario() {
+    setEditandoId(null)
+    setFormContratoId('')
+    setFormImovelId('')
+    setFormSeguradora('')
+    setFormNumero('')
+    setFormTipo('incendio')
+    setFormCobertura('')
+    setFormPremio('')
+    setFormInicio('')
+    setFormFim('')
+    setFormRenovacao('')
+    setFormObservacao('')
+    setFormArquivo(null)
+    setRemoverArquivo(false)
+    setLeitura(null)
+  }
+
+  function aoTrocarContrato(valor: string) {
+    setFormContratoId(valor)
+    if (valor) {
+      const contrato = contratos.find((c) => String(c.id) === valor)
+      if (contrato && !formImovelId) setFormImovelId(String(contrato.imovel_id ?? ''))
+    }
+  }
+
+  function aoTrocarFim(valor: string) {
+    setFormFim(valor)
+    // Renovação em branco usa o fim da vigência (é a regra mais comum).
+    if (valor && !formRenovacao) setFormRenovacao(valor)
+  }
+
+  // ---------------------------------------------------------- leitura do PDF
+
+  async function lerPdfClick() {
+    limparMensagens()
+    if (!formArquivo) return setErro('Escolha o PDF da apólice primeiro (no campo "Arquivo").')
+    if (formArquivo.type !== 'application/pdf' && !/\.pdf$/i.test(formArquivo.name)) {
+      return setErro('A leitura só funciona com PDF. Se a apólice for foto, preencha os dados à mão.')
+    }
+    setLendoPdf(true)
+    try {
+      const extraida = await lerApolice(formArquivo)
+      setLeitura(extraida)
+      if (extraida.semTexto) {
+        setErro('Não consegui ler texto deste PDF — parece ser uma foto escaneada. Preencha os dados à mão no formulário.')
+      } else if (!extraida.seguradora.valor && !extraida.numero_apolice.valor && !extraida.fim_vigencia.valor) {
+        setErro('Li o PDF, mas não encontrei seguradora, número da apólice nem vigência. Confira a revisão abaixo e preencha o que faltar à mão.')
+      } else {
+        setMsg('Leitura pronta. Confira a revisão abaixo e clique em "Aplicar ao formulário" para preencher com os dados lidos.')
+      }
+    } catch (err) {
+      setErro(erroSeguroAmigavel(err))
+    } finally {
+      setLendoPdf(false)
+    }
+  }
+
+  function aplicarLeitura() {
+    if (!leitura) return
+    if (leitura.seguradora.valor) setFormSeguradora(leitura.seguradora.valor)
+    if (leitura.numero_apolice.valor) setFormNumero(leitura.numero_apolice.valor)
+    if (leitura.tipo.fonte && leitura.tipo.valor) setFormTipo(leitura.tipo.valor)
+    if (leitura.cobertura.valor) setFormCobertura(leitura.cobertura.valor)
+    if (leitura.premio.valor !== null) setFormPremio(String(leitura.premio.valor))
+    if (leitura.inicio_vigencia.valor) setFormInicio(leitura.inicio_vigencia.valor)
+    if (leitura.fim_vigencia.valor) {
+      setFormFim(leitura.fim_vigencia.valor)
+      if (!formRenovacao) setFormRenovacao(leitura.fim_vigencia.valor)
+    }
+    setMsg('Dados da apólice aplicados ao formulário. Confira tudo antes de guardar — o que ficou em branco, preencha à mão.')
+    setLeitura(null)
+  }
+
+  // ---------------------------------------------------------- salvar / editar
+
+  function montarInput(): SeguroInput | null {
+    if (!formSeguradora.trim()) { setErro('Informe a seguradora.'); return null }
+    if (!formNumero.trim()) { setErro('Informe o número da apólice.'); return null }
+    return {
+      contrato_id: formContratoId ? Number(formContratoId) : null,
+      imovel_id: formImovelId ? Number(formImovelId) : null,
+      seguradora: formSeguradora,
+      numero_apolice: formNumero,
+      tipo: formTipo,
+      cobertura: formCobertura,
+      premio: formPremio === '' ? null : Number(formPremio),
+      inicio_vigencia: formInicio,
+      fim_vigencia: formFim,
+      data_renovacao: formRenovacao,
+      observacao: formObservacao,
+    }
+  }
+
+  async function salvarSeguro(e: FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    const input = montarInput()
+    if (!input) return
+    setSalvando(true)
+    try {
+      if (editandoId !== null && editando) {
+        const atualizado = await atualizarSeguro(editandoId, input, formArquivo, removerArquivo, editando.arquivo)
+        await registrarAuditoria('editar', 'seguros', atualizado.id, `${atualizado.seguradora} — apólice ${atualizado.numero_apolice}`)
+        setMsg('Apólice atualizada.')
+      } else {
+        const criado = await criarSeguro(input, formArquivo)
+        await registrarAuditoria('criar', 'seguros', criado.id, `${criado.seguradora} — apólice ${criado.numero_apolice}`)
+        setMsg(formArquivo ? 'Apólice guardada com o PDF anexo.' : 'Apólice guardada (só os dados, sem arquivo). Você pode anexar o PDF depois, editando a apólice.')
+      }
+      limparFormulario()
+      await carregar()
+    } catch (err) {
+      setErro(erroSeguroAmigavel(err))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  function editarClick(s: Seguro) {
+    limparMensagens()
+    setEditandoId(s.id)
+    setFormContratoId(s.contrato_id ? String(s.contrato_id) : '')
+    setFormImovelId(s.imovel_id ? String(s.imovel_id) : '')
+    setFormSeguradora(s.seguradora)
+    setFormNumero(s.numero_apolice)
+    setFormTipo(s.tipo)
+    setFormCobertura(s.cobertura ?? '')
+    setFormPremio(s.premio === null ? '' : String(s.premio))
+    setFormInicio(s.inicio_vigencia ?? '')
+    setFormFim(s.fim_vigencia ?? '')
+    setFormRenovacao(s.data_renovacao ?? '')
+    setFormObservacao(s.observacao ?? '')
+    setFormArquivo(null)
+    setRemoverArquivo(false)
+    setLeitura(null)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function baixarClick(s: Seguro) {
+    limparMensagens()
+    try {
+      const blob = await baixarApolice(s)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = s.nome_arquivo ?? 'apolice.pdf'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setErro(erroSeguroAmigavel(err))
+    }
+  }
+
+  async function excluirClick(s: Seguro) {
+    if (!confirm(`Excluir a apólice ${s.numero_apolice} (${s.seguradora})? O registro e o PDF anexo, quando houver, serão apagados. Essa ação não pode ser desfeita.`)) return
+    limparMensagens()
+    try {
+      await excluirSeguro(s)
+      await registrarAuditoria('excluir', 'seguros', s.id, `${s.seguradora} — apólice ${s.numero_apolice}`)
+      setMsg('Apólice excluída.')
+      if (editandoId === s.id) limparFormulario()
+      await carregar()
+    } catch (err) {
+      setErro(erroSeguroAmigavel(err))
+    }
+  }
+
+  function textoDias(s: Seguro): string {
+    const d = diasAteRenovacao(s)
+    if (d === null) return 'Sem data de renovação'
+    if (d < 0) return `Vencida há ${Math.abs(d)} dia${Math.abs(d) === 1 ? '' : 's'}`
+    if (d === 0) return 'Vence hoje'
+    if (d === 1) return 'Vence amanhã'
+    return `Faltam ${d} dias`
+  }
+
+  if (carregando) return <p className="carregando">Carregando seus dados…</p>
+
+  return (
+    <section>
+      <h2 className="page-title">Seguros</h2>
+      <p className="muted">Guarde aqui as apólices de seguro de cada imóvel — a do Ap 307 é o seguro incêndio, exigido pelo contrato de locação. A Agenda avisa a renovação 30 dias antes, 7 dias antes e no dia. Só você (administração) vê as apólices. Nem o proprietário, nem a inquilina, nem o Portal veem nada daqui.</p>
+      {!prontos && (
+        <p className="erro-box">Os seguros ainda não foram criados no banco — rode a migration 0012 no Supabase (SQL Editor). Enquanto isso, nada aqui pode ser guardado.</p>
+      )}
+      {msg && <p className="msg">{msg}</p>}
+      {erro && <p className="erro-box">{erro}</p>}
+
+      <h3>{editando ? `Editar apólice — ${editando.numero_apolice}` : 'Cadastrar apólice'}</h3>
+      <p className="muted">Preencha os dados e, se quiser, anexe o PDF da apólice. Dá para guardar só os dados, sem arquivo — e dá para guardar os dados com o PDF junto. Para preencher sozinho, escolha o PDF no campo &quot;Arquivo&quot; e clique em &quot;Ler apólice (PDF)&quot;.</p>
+      <form onSubmit={(e) => void salvarSeguro(e)} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+        <label>Contrato (opcional)
+          <select value={formContratoId} onChange={(e) => aoTrocarContrato(e.target.value)}>
+            <option value="">Sem contrato (só o imóvel)</option>
+            {contratos.map((c) => <option key={c.id as number} value={String(c.id)}>{rotuloContrato(c)}</option>)}
+          </select>
+        </label>
+        <label>Imóvel (opcional)
+          <select value={formImovelId} onChange={(e) => setFormImovelId(e.target.value)}>
+            <option value="">Sem imóvel vinculado</option>
+            {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)}</option>)}
+          </select>
+        </label>
+        <label>Seguradora
+          <input required placeholder="Ex.: Porto Seguro, SulAmérica" value={formSeguradora} onChange={(e) => setFormSeguradora(e.target.value)} />
+        </label>
+        <label>Número da apólice
+          <input required placeholder="Ex.: 123456789" value={formNumero} onChange={(e) => setFormNumero(e.target.value)} />
+        </label>
+        <label>Tipo
+          <select value={formTipo} onChange={(e) => setFormTipo(e.target.value as TipoSeguro)}>
+            <option value="incendio">Incêndio</option>
+            <option value="residencial">Residencial</option>
+            <option value="outro">Outro</option>
+          </select>
+        </label>
+        <label>Cobertura (opcional)
+          <input placeholder="Ex.: incêndio, raio e explosão" value={formCobertura} onChange={(e) => setFormCobertura(e.target.value)} />
+        </label>
+        <label>Prêmio (R$, opcional)
+          <input type="number" min="0" step="0.01" placeholder="0,00" value={formPremio} onChange={(e) => setFormPremio(e.target.value)} />
+        </label>
+        <label>Início da vigência
+          <input type="date" value={formInicio} onChange={(e) => setFormInicio(e.target.value)} />
+        </label>
+        <label>Fim da vigência
+          <input type="date" value={formFim} onChange={(e) => aoTrocarFim(e.target.value)} />
+        </label>
+        <label>Data de renovação
+          <input type="date" value={formRenovacao} onChange={(e) => setFormRenovacao(e.target.value)} />
+        </label>
+        <p className="muted">Sem data de renovação? Ela usa o fim da vigência — é a regra mais comum.</p>
+        <label>Observação (opcional)
+          <input placeholder="Ex.: seguro exigido pelo contrato de locação" value={formObservacao} onChange={(e) => setFormObservacao(e.target.value)} />
+        </label>
+        <label>Arquivo (opcional — PDF da apólice)
+          <input type="file" accept="application/pdf" onChange={(e) => setFormArquivo(e.target.files?.[0] ?? null)} />
+        </label>
+        {editando?.arquivo && (
+          <label>
+            <input type="checkbox" checked={removerArquivo} onChange={(e) => setRemoverArquivo(e.target.checked)} /> Remover o PDF atual ({editando.nome_arquivo ?? 'anexo'})
+          </label>
+        )}
+        <div className="acao-linha">
+          <button type="button" onClick={() => void lerPdfClick()} disabled={lendoPdf || !formArquivo}>{lendoPdf ? 'Lendo…' : 'Ler apólice (PDF)'}</button>
+          <button type="submit" disabled={salvando || !prontos}>{salvando ? 'Guardando…' : editando ? 'Salvar alterações' : 'Guardar apólice'}</button>
+          {editando && <button type="button" onClick={limparFormulario}>Cancelar edição</button>}
+        </div>
+      </form>
+
+      {leitura && (
+        <div className="painel">
+          <h3>Revisão da leitura — confira antes de aplicar</h3>
+          <p className="muted">Lido de {leitura.paginas} página{leitura.paginas === 1 ? '' : 's'}. Nada foi inventado: o que ficou em branco, a leitura não encontrou — preencha à mão depois de aplicar.</p>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>O quê</th><th>Valor lido</th><th>Onde encontrei</th></tr></thead>
+              <tbody>
+                {linhasRevisaoApolice(leitura).map((l) => (
+                  <tr key={l.rotulo}>
+                    <td>{l.rotulo}{l.faltando ? ' (não encontrei)' : ''}</td>
+                    <td>{l.valor}</td>
+                    <td>{l.fonte ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="acao-linha">
+            <button className="btn-gold" onClick={aplicarLeitura}>Aplicar ao formulário</button>
+            <button type="button" onClick={() => setLeitura(null)}>Descartar leitura</button>
+          </div>
+        </div>
+      )}
+
+      <h3>Renovações próximas (até {DIAS_AVISO_PROXIMO} dias)</h3>
+      {proximas.length === 0 ? (
+        <p className="muted">Nenhuma apólice vencendo nos próximos {DIAS_AVISO_PROXIMO} dias. A Agenda avisa 30 dias antes, 7 dias antes e no dia da renovação.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Imóvel / Contrato</th><th>Seguradora</th><th>Apólice</th><th>Renovação</th><th>Situação</th></tr></thead>
+            <tbody>
+              {proximas.map((s) => {
+                const d = diasAteRenovacao(s)
+                const urgente = d !== null && d <= 7
+                return (
+                  <tr key={s.id}>
+                    <td>{rotuloSeguro(s)}</td>
+                    <td>{s.seguradora}</td>
+                    <td>{s.numero_apolice}</td>
+                    <td>{s.data_renovacao ? formatarData(s.data_renovacao) : '—'}</td>
+                    <td>{urgente ? <strong>{textoDias(s)}</strong> : textoDias(s)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h3>Apólices guardadas</h3>
+      <div className="acao-linha">
+        <label>Contrato
+          <select value={filtroContratoId} onChange={(e) => setFiltroContratoId(e.target.value)}>
+            <option value="">Todos os contratos</option>
+            {contratos.map((c) => <option key={c.id as number} value={String(c.id)}>{rotuloContrato(c)}</option>)}
+          </select>
+        </label>
+      </div>
+      {segurosFiltrados.length === 0 ? (
+        <p className="muted">Nenhuma apólice guardada neste filtro. Cadastre a primeira no formulário acima.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Imóvel / Contrato</th><th>Seguradora</th><th>Apólice</th><th>Tipo</th><th>Vigência</th><th>Renovação</th><th>Prêmio</th><th>Arquivo</th><th>Ações</th></tr></thead>
+            <tbody>
+              {segurosFiltrados.map((s) => (
+                <tr key={s.id}>
+                  <td>{rotuloSeguro(s)}</td>
+                  <td>{s.seguradora}</td>
+                  <td>{s.numero_apolice}</td>
+                  <td>{ROTULO_TIPO_SEGURO[s.tipo]}</td>
+                  <td>{s.inicio_vigencia && s.fim_vigencia ? `${formatarData(s.inicio_vigencia)} a ${formatarData(s.fim_vigencia)}` : '—'}</td>
+                  <td>{s.data_renovacao ? `${formatarData(s.data_renovacao)} (${textoDias(s)})` : '—'}</td>
+                  <td>{s.premio === null ? '—' : formatarReais(Number(s.premio))}</td>
+                  <td>{s.arquivo ? (s.nome_arquivo ?? 'Anexo') : 'Só dados'}</td>
+                  <td>
+                    <div className="acao-linha">
+                      {s.arquivo && <button className="btn-sm" onClick={() => void baixarClick(s)}>Baixar</button>}
+                      <button className="btn-sm" onClick={() => editarClick(s)}>Editar</button>
+                      <button className="btn-sm btn-danger" onClick={() => void excluirClick(s)}>Excluir</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
