@@ -11,6 +11,7 @@
 //   aparece mais como pendente);
 // - categorias de eventos automáticos: ligar/desligar em agenda_config.
 import { formatarData, formatarReais, somarDias, somarMeses } from './formatar'
+import { ehLocacao } from './imoveis'
 
 export type Row = Record<string, unknown>
 
@@ -171,7 +172,12 @@ function tituloImovel(contrato: Row, imoveis: Row[]): string {
 export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim: string): EventoAgenda[] {
   const eventos: EventoAgenda[] = []
   const { imoveis, contratos, cobrancas, chamados, boletos, configLembretes } = dados
-  const contratosAtivos = contratos.filter((c) => String(c.status) === 'ativo')
+  // Só a locação gera eventos. Contrato "aguardando chaves" também entra,
+  // mas só para o evento de entrega das chaves — o resto (laudo, reajuste,
+  // fim e ciclo mensal) só vale depois que as chaves forem entregues.
+  const contratosAtivos = contratos.filter(
+    (c) => (String(c.status) === 'ativo' || String(c.status) === 'aguardando_chaves') && ehLocacao(c),
+  )
 
   // ---------------------------------------------------------- contratos
   for (const contrato of contratosAtivos) {
@@ -211,6 +217,10 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
         ],
       })
     }
+
+    // O resto só vale depois das chaves: contrato "aguardando chaves"
+    // não gera laudo, reajuste, fim de vigência nem ciclo mensal.
+    if (String(contrato.status) !== 'ativo') continue
 
     // Prazo de contestação do laudo: 5 dias corridos após as chaves.
     if (inicioContrato) {
@@ -394,7 +404,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
   for (const cobranca of cobrancas) {
     if (String(cobranca.status) !== 'pendente') continue
     const contrato = contratos.find((c) => Number(c.id) === Number(cobranca.contrato_id))
-    if (!contrato) continue
+    if (!contrato || !ehLocacao(contrato)) continue
     const venc = String(cobranca.vencimento ?? '').slice(0, 10)
     if (!venc) continue
     const chave = `${Number(contrato.id)}|${venc}`
