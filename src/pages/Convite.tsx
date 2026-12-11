@@ -127,7 +127,7 @@ export default function Convite() {
     <div className="auth-wrap">
       <main className="auth-card">
         <h1>Administração de Imóveis</h1>
-        <p className="muted" style={{ textAlign: 'center' }}>Lucas Imóveis X — crie sua conta com o código de convite.</p>
+        <p className="muted text-center">Lucas Imóveis X — crie sua conta com o código de convite.</p>
 
         {!convite && (
           <form
@@ -186,7 +186,7 @@ export default function Convite() {
         )}
 
         {precisaConfirmarEmail && (
-          <div style={{ display: 'grid', gap: 12 }}>
+          <div className="form-stack">
             {msg && <p className="msg">{msg}</p>}
             {erro && <p className="erro">{erro}</p>}
             <p>Depois de confirmar o e-mail, entre com e-mail e senha e clique abaixo para concluir.</p>

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
+import StatusBadge from '../components/StatusBadge'
 import { gerarPixCopiaCola, normalizarChavePix, type TipoChavePix } from '../lib/pix'
 import { qrCodePix, baixarDataUrl } from '../lib/qrcode'
 import { montarEmailPreview, type DadosEmailPreview } from '../lib/emailLembrete'
@@ -52,6 +53,10 @@ import {
   type TipoAnexo,
 } from '../lib/anexos'
 import Agenda from './Agenda'
+import DocumentosFinanceiros from './DocumentosFinanceiros'
+import Notificacoes from './Notificacoes'
+import AgendaContatos from './AgendaContatos'
+import { contarNaoLidas } from '../lib/notificacoes'
 import {
   gerarEventosAutomaticos,
   tarefaParaEvento,
@@ -60,7 +65,11 @@ import {
 } from '../lib/agenda'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Agenda', 'Imóveis', 'Contratos', 'Anexos', 'Financeiro', 'Chamados', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
+const ABAS = ['Visão Geral', 'Agenda', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria'] as const
+
+// Abas de uso diário (primeira linha da navegação); as demais caem na
+// segunda linha sozinhas — uma aba nova não precisa de ajuste aqui.
+const ABAS_PRIMARIAS: (typeof ABAS)[number][] = ['Visão Geral', 'Agenda', 'Financeiro', 'Contratos', 'Imóveis']
 
 // Rótulo curto das abas no celular (<640px): só a primeira palavra.
 const ROTULO_CURTO: Record<string, string> = {
@@ -68,6 +77,8 @@ const ROTULO_CURTO: Record<string, string> = {
   'Boletos & Pix': 'Boletos',
   'Backup & Segurança': 'Backup',
   'Gerenciador de acessos': 'Acessos',
+  'Documentos & Relatórios': 'Documentos',
+  'Notificações': 'Avisos',
 }
 
 // Rótulos em português das colunas das tabelas (nunca o nome técnico do banco).
@@ -275,10 +286,16 @@ function Tabela({ linhas, colunas, vazio, acoes }: { linhas: Row[]; colunas: str
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr>{colunas.map((c) => <th key={c}>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</th>)}{acoes && <th>Ações</th>}</tr></thead>
+        <thead><tr>{colunas.map((c) => <th key={c} className={COLUNAS_VALOR.has(c) ? 'num' : undefined}>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</th>)}{acoes && <th>Ações</th>}</tr></thead>
         <tbody>
           {linhas.map((l, i) => (
-            <tr key={i}>{colunas.map((c) => <td key={c}>{formatarCelula(c, l[c])}</td>)}{acoes && <td><div className="acao-linha">{acoes(l)}</div></td>}</tr>
+            <tr key={i}>{colunas.map((c) => (
+              <td key={c} className={COLUNAS_VALOR.has(c) ? 'num' : undefined}>
+                {c === 'status' ? <StatusBadge valor={String(l[c])} rotulo={formatarCelula(c, l[c])} />
+                  : c === 'ativo' ? <StatusBadge valor={l[c] ? 'ativo' : 'inativo'} rotulo={formatarCelula(c, l[c])} />
+                  : formatarCelula(c, l[c])}
+              </td>
+            ))}{acoes && <td><div className="acao-linha">{acoes(l)}</div></td>}</tr>
           ))}
         </tbody>
       </table>
@@ -378,6 +395,7 @@ const STATUS_CHAMADO = [
 
 export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () => void }) {
   const [aba, setAba] = useState<(typeof ABAS)[number]>('Visão Geral')
+  const [naoLidas, setNaoLidas] = useState(0)
   const [imoveis, setImoveis] = useState<Row[]>([])
   const [contratos, setContratos] = useState<Row[]>([])
   const [cobrancas, setCobrancas] = useState<Row[]>([])
@@ -468,6 +486,18 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     return () => { ativo = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Selo de notificações não lidas na aba (atualiza a cada troca de aba).
+  useEffect(() => {
+    let ativo = true
+    ;(async () => {
+      try {
+        const n = await contarNaoLidas()
+        if (ativo) setNaoLidas(n)
+      } catch { if (ativo) setNaoLidas(0) }
+    })()
+    return () => { ativo = false }
+  }, [aba])
 
   // --- Imóvel (qualquer tipo; condomínio opcional) ---
   const [imovel, setImovel] = useState<NovoImovel>(IMOVEL_VAZIO)
@@ -2069,6 +2099,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const eventosAgendaPendentes = filtrarCategorias(eventosAgendaAposEstado, categoriasAgendaDesligadas)
   const agendaHoje = eventosAgendaPendentes.filter((e) => e.data === hoje).length
   const agendaAtrasadas = eventosAgendaPendentes.filter((e) => e.data < hoje).length
+  // Contador nas abas (só aparece quando há algo pendente).
+  const contagemAbas: Record<string, number> = {
+    Agenda: agendaAtrasadas,
+    Financeiro: cobrancasPendentes.length,
+    Chamados: chamadosAbertos.length,
+    'Notificações': naoLidas,
+  }
   const proximosVencimentos = cobrancas
     .filter((c) => c.status === 'pendente')
     .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
@@ -2095,11 +2132,21 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         <div className="header-inner">
           <h1 className="app-title">Administração <span>de Imóveis</span></h1>
           <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
-          <nav className="app-nav">
-            {ABAS.map((a) => (
+          <nav className="app-nav" aria-label="Seções principais">
+            {ABAS_PRIMARIAS.map((a) => (
               <button key={a} onClick={() => setAba(a)} className={`tab${aba === a ? ' tab-active' : ''}`} aria-current={aba === a ? 'page' : undefined}>
                 <span className="tab-full">{a}</span>
                 <span className="tab-short">{ROTULO_CURTO[a] ?? a.split(' ')[0]}</span>
+                {contagemAbas[a] > 0 && <span className={`tab-cont${a === 'Agenda' ? ' tab-cont-alerta' : ''}`}>{contagemAbas[a]}</span>}
+              </button>
+            ))}
+          </nav>
+          <nav className="app-nav-sec" aria-label="Outras seções">
+            {ABAS.filter((a) => !ABAS_PRIMARIAS.includes(a)).map((a) => (
+              <button key={a} onClick={() => setAba(a)} className={`tab tab-sec${aba === a ? ' tab-active' : ''}`} aria-current={aba === a ? 'page' : undefined}>
+                <span className="tab-full">{a}</span>
+                <span className="tab-short">{ROTULO_CURTO[a] ?? a.split(' ')[0]}</span>
+                {contagemAbas[a] > 0 && <span className="tab-cont">{contagemAbas[a]}</span>}
               </button>
             ))}
           </nav>
@@ -2194,7 +2241,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h3>Demandas abertas</h3>
               {chamadosAbertos.length === 0 ? <p className="muted">Nenhuma demanda aberta.</p> : (
                 <ul className="section-list">
-                  {chamadosAbertos.slice(0, 5).map((c) => <li key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</li>)}
+                  {chamadosAbertos.slice(0, 5).map((c) => <li key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — <StatusBadge valor={String(c.status)} rotulo={ROTULO_STATUS[String(c.status)] ?? String(c.status)} /></li>)}
                 </ul>
               )}
               <p className="muted">Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato). Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
@@ -2235,7 +2282,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           <h3>Cadastrar imóvel</h3>
-          <form onSubmit={salvarImovel} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={salvarImovel} className="form-grid">
             <label>Tipo do imóvel
               <select value={imovel.tipo} onChange={(e) => setImovel({ ...imovel, tipo: e.target.value })}>
                 {TIPOS_IMOVEL.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
@@ -2258,6 +2305,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </form>
         </section>
       )}
+
+      {aba === 'Contatos' && <AgendaContatos />}
 
       {aba === 'Contratos' && (
         <section>
@@ -2282,7 +2331,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           {previewContrato && (
-            <div className="painel">
+            <div className="painel painel-preview">
               <h3>Pré-visualização do Portal — {String(previewContrato.inquilino_nome)}</h3>
               <p className="aviso">É assim que a inquilina vê o Portal. Somente leitura: aqui você NÃO paga, NÃO abre chamado e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewCarregando && <p className="carregando">Carregando a visão da inquilina…</p>}
@@ -2291,10 +2340,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   <p className="muted">{String(previewDados.contrato.imovel_titulo)} — {String(previewDados.contrato.imovel_endereco)} — aluguel {formatarReais(Number(previewDados.contrato.aluguel))} — vence dia {String(previewDados.contrato.dia_vencimento)} — de {formatarData(previewDados.contrato.inicio)} a {formatarData(previewDados.contrato.fim)}</p>
                   <h3>Cobranças que ela vê</h3>
                   {previewDados.cobrancas.length === 0 ? <p className="muted">Nenhuma cobrança.</p> : previewDados.cobrancas.map((cb) => (
-                    <div key={cb.id} className="card" style={{ marginBottom: 12 }}>
-                      <p>{String(cb.descricao)} — {formatarReais(Number(cb.valor))} — vence {formatarData(cb.vencimento)} — {String(cb.status)}</p>
+                    <div key={cb.id} className="card cobranca-card">
+                      <p className="cobranca-topo"><span>{String(cb.descricao)}</span><span className="cobranca-valor">{formatarReais(Number(cb.valor))}</span></p>
+                      <p className="cobranca-detalhe">Vence {formatarData(cb.vencimento)} • <StatusBadge valor={String(cb.status)} rotulo={ROTULO_STATUS[String(cb.status)] ?? String(cb.status)} /></p>
                       {previewDados.boletos.filter((b) => b.cobranca_id === cb.id).map((b) => (
-                        <div key={b.id}>
+                        <div key={b.id} className="pix-bloco">
                           <p><strong>Pix copia e cola:</strong></p>
                           <code>{String(b.pix_copia_cola)}</code>
                           <p><button onClick={() => void mostrarQrPreview(b)}>Mostrar QR Code</button></p>
@@ -2306,7 +2356,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                   <h3>Chamados que ela vê</h3>
                   {previewDados.chamados.length === 0 ? <p className="muted">Nenhum chamado aberto.</p> : previewDados.chamados.map((ch) => (
-                    <p key={ch.id}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+                    <p key={ch.id}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={String(ch.status)} rotulo={ROTULO_STATUS[String(ch.status)] ?? String(ch.status)} /></p>
                   ))}
                 </>
               )}
@@ -2316,7 +2366,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
           )}
           {previewLocadorContrato && (
-            <div className="painel">
+            <div className="painel painel-preview">
               <h3>Pré-visualização da área do proprietário — {String(previewLocadorContrato.locador_nome)}</h3>
               <p className="aviso">É assim que o proprietário vê a área dele. Somente leitura: aqui você NÃO edita, NÃO cria e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewLocadorCarregando && <p className="carregando">Carregando a visão do proprietário…</p>}
@@ -2331,7 +2381,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                   <h3>Meus contratos</h3>
                   {previewLocadorDados.contratos.length === 0 ? <p className="muted">Nenhum contrato vinculado ao seu acesso.</p> : previewLocadorDados.contratos.map((ct) => (
-                    <p key={Number(ct.id)}>{String(ct.inquilino_nome)} — aluguel {formatarReais(Number(ct.aluguel))} — vence dia {String(ct.dia_vencimento)} — de {formatarData(ct.inicio)} a {formatarData(ct.fim)} — {String(ct.status)}</p>
+                    <p key={Number(ct.id)}>{String(ct.inquilino_nome)} — aluguel {formatarReais(Number(ct.aluguel))} — vence dia {String(ct.dia_vencimento)} — de {formatarData(ct.inicio)} a {formatarData(ct.fim)} — <StatusBadge valor={String(ct.status)} rotulo={ROTULO_STATUS[String(ct.status)] ?? String(ct.status)} /></p>
                   ))}
                   <h3>Demonstrativos mensais</h3>
                   <p className="muted">O aluguel é pago direto a você. Aqui você vê o demonstrativo do mês e a taxa devida à administração (10% só a partir do 2º aluguel recebido).</p>
@@ -2340,7 +2390,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                   <h3>Chamados dos meus imóveis</h3>
                   {previewLocadorDados.chamados.length === 0 ? <p className="muted">Nenhum chamado.</p> : previewLocadorDados.chamados.map((ch) => (
-                    <p key={Number(ch.id)}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+                    <p key={Number(ch.id)}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={String(ch.status)} rotulo={ROTULO_STATUS[String(ch.status)] ?? String(ch.status)} /></p>
                   ))}
                 </>
               )}
@@ -2364,7 +2414,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           {imoveis.length === 0 ? (
             <p className="muted">Nenhum imóvel cadastrado ainda — cadastre um na aba Imóveis antes do contrato.</p>
           ) : (
-          <form onSubmit={salvarContrato} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={salvarContrato} className="form-grid">
             <label>Imóvel
               <select required value={novoContrato.imovel_id} onChange={(e) => setNovoContrato({ ...novoContrato, imovel_id: e.target.value })}>
                 <option value="">Escolha o imóvel…</option>
@@ -2411,7 +2461,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           )}
           <h3>Reajustar aluguel pelo IPCA (anual)</h3>
           <p className="muted">Digite o IPCA acumulado do período (veja o índice oficial). O valor novo passa a valer nas próximas cobranças.</p>
-          <form onSubmit={aplicarReajuste} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={aplicarReajuste} className="form-narrow">
             <label>Contrato
               <select value={reajusteContratoId} onChange={(e) => setReajusteContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
@@ -2436,7 +2486,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           )}
           <h3>Ler um contrato em PDF</h3>
           <p className="muted">Escolha o PDF, o sistema lê e mostra a revisão. Nada é salvo sem você confirmar. PDF escaneado (foto) não dá para ler.</p>
-          <form onSubmit={(e) => void enviarELerAnexo(e)} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={(e) => void enviarELerAnexo(e)} className="form-narrow">
             <label>Tipo do documento
               <select value={anexoTipo} onChange={(e) => setAnexoTipo(e.target.value as TipoAnexo)}>
                 <option value="locacao">Locação</option>
@@ -2591,7 +2641,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p><button onClick={() => void gerarCobrancasMes(hoje.slice(0, 7))}>Gerar cobranças do mês atual</button> — gera aluguel, condomínio (quando o imóvel tem valor) e IPTU (só se confirmado), respeita vigência e pró-rata no 1º/último mês. Para lançar o condomínio separado, use a cobrança avulsa abaixo.</p>
           <h3>Encargos de atraso (multa, juros e IPCA)</h3>
           <p className="muted">Para cobranças vencidas há mais de 1 dia (tolerância). Multa de 10%, juros de 1% ao mês pro-rata e correção pelo IPCA.</p>
-          <form onSubmit={lancarEncargos} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={lancarEncargos} className="form-narrow">
             <label>Cobrança em atraso
               <select value={encargosCobrancaId} onChange={(e) => setEncargosCobrancaId(e.target.value)}>
                 <option value="">Escolha a cobrança…</option>
@@ -2611,7 +2661,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </form>
           <h3>Lançar cobrança avulsa</h3>
           <p className="muted">Para condomínio, IPTU avulso, consumo ou qualquer outro valor do contrato.</p>
-          <form onSubmit={lancarAvulsa} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={lancarAvulsa} className="form-narrow">
             <label>Contrato
               <select value={avulsa.contrato_id} onChange={(e) => setAvulsa({ ...avulsa, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -2634,7 +2684,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </form>
           <h3>Demonstrativo ao locador</h3>
           <p className="muted">O aluguel é pago direto ao locador — a administração não recebe nem repassa o dinheiro. O demonstrativo mostra o que ele recebeu no mês e quanto da taxa é devido à administração (10% só a partir do 2º aluguel recebido).</p>
-          <form onSubmit={gerarDemonstrativo} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={gerarDemonstrativo} className="form-narrow">
             <label>Contrato
               <select value={demoContratoId} onChange={(e) => setDemoContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
@@ -2658,6 +2708,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
+      {aba === 'Documentos & Relatórios' && <DocumentosFinanceiros />}
+
       {aba === 'Boletos & Pix' && (
         <section>
           <h2 className="page-title">Boletos & Pix</h2>
@@ -2665,7 +2717,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} vazio="Nenhum Pix gerado ainda." />
           <p className="aviso">Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
           <h3>Gerar Pix (cola e QR Code)</h3>
-          <form onSubmit={gerarPix} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={gerarPix} className="form-narrow">
             <label>Cobrança (opcional — preenche o valor)
               <select value={pixForm.cobranca_id} onChange={(e) => escolherCobrancaPix(e.target.value)}>
                 <option value="">Avulso (sem cobrança)</option>
@@ -2697,7 +2749,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <h3>Contas de recebimento</h3>
           <p className="muted">Contas dos proprietários para receber o Pix. Cadastre uma vez e use sempre que gerar o Pix.</p>
           <Tabela linhas={contasRecebimento} colunas={['proprietario_nome', 'rotulo', 'banco', 'agencia', 'conta', 'tipo_conta', 'titular_nome', 'padrao']} vazio="Nenhuma conta cadastrada. Cadastre a conta do proprietário abaixo." />
-          <form onSubmit={salvarConta} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={salvarConta} className="form-narrow">
             <label>Proprietário <input required placeholder="Nome do proprietário" value={contaForm.proprietario_nome} onChange={(e) => setContaForm({ ...contaForm, proprietario_nome: e.target.value })} /></label>
             <label>Rótulo da conta <input required placeholder="Ex.: Conta do Claudio — Banco do Brasil" value={contaForm.rotulo} onChange={(e) => setContaForm({ ...contaForm, rotulo: e.target.value })} /></label>
             <label>Banco <input required placeholder="Nome do banco" value={contaForm.banco} onChange={(e) => setContaForm({ ...contaForm, banco: e.target.value })} /></label>
@@ -2743,7 +2795,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           {respondendo && (
             <div className="painel">
               <h3>Responder — {String(respondendo.protocolo)} — {String(respondendo.titulo)}</h3>
-              <form onSubmit={enviarResposta} style={{ display: 'grid', gap: 8 }}>
+              <form onSubmit={enviarResposta}>
                 <label>Resposta <textarea rows={3} required value={respostaTexto} onChange={(e) => setRespostaTexto(e.target.value)} placeholder="O que foi feito ou para quem foi direcionado…" /></label>
                 <label>Novo status
                   <select value={respostaStatus} onChange={(e) => setRespostaStatus(e.target.value)}>
@@ -2767,12 +2819,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
+      {aba === 'Notificações' && <Notificacoes />}
+
       {aba === 'Demandas' && (
         <section>
           <h2 className="page-title">Demandas</h2>
           <p className="muted">Toda demanda vira um chamado com protocolo. A administração recebe, classifica de quem é a responsabilidade (arts. 22/23 da Lei do Inquilinato) e direciona ao responsável — não orça, não contrata e não gerencia obra, nem para orçamentos.</p>
           <h3>Registrar demanda</h3>
-          <form onSubmit={registrarDemanda} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={registrarDemanda} className="form-narrow">
             <label>Contrato
               <select required value={novaDemanda.contrato_id} onChange={(e) => setNovaDemanda({ ...novaDemanda, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -2818,7 +2872,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             ) : null}
           />
           <h3>Registrar conta de consumo</h3>
-          <form onSubmit={registrarContaConsumo} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={registrarContaConsumo} className="form-narrow">
             <label>Contrato
               <select required value={novaConta.contrato_id} onChange={(e) => setNovaConta({ ...novaConta, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -2848,7 +2902,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <option value="leitura">Por leitura do medidor</option>
             <option value="rateio">Por rateio (percentual)</option>
           </select>
-          <div style={{ display: 'grid', gap: 8, maxWidth: 420, marginTop: 8 }}>
+          <div className="form-grid mt-8">
             <label>Valor total da conta <input type="number" value={calc.valorTotal} onChange={(e) => setCalc({ ...calc, valorTotal: Number(e.target.value) })} /></label>
             <label>Dias ocupados <input type="number" value={calc.diasOcupados} onChange={(e) => setCalc({ ...calc, diasOcupados: Number(e.target.value) })} /></label>
             <label>Dias do período <input type="number" value={calc.diasPeriodo} onChange={(e) => setCalc({ ...calc, diasPeriodo: Number(e.target.value) })} /></label>
@@ -2877,7 +2931,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <h3>Prévia do e-mail</h3>
           <p className="muted">Veja exatamente como a inquilina vai receber, antes de qualquer envio. A prévia usa os ajustes do formulário abaixo (salve para valer no envio real).</p>
           {cobrancasPendentes.length > 0 ? (
-            <label style={{ display: 'block', maxWidth: 420, marginBottom: 8 }}>Cobrança para a prévia
+            <label className="campo-longo mb-8">Cobrança para a prévia
               <select value={previewCobranca ? String(previewCobranca.id) : ''} onChange={(e) => setPreviewCobrancaId(e.target.value)}>
                 {cobrancasPendentes.map((c) => {
                   const ct = contratos.find((x) => Number(x.id) === Number(c.contrato_id))
@@ -2893,17 +2947,17 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <p className="muted">Nenhuma cobrança pendente no sistema — a prévia abaixo usa dados de exemplo.</p>
           )}
           {previewExemplo && <p className="muted">Dados de exemplo — nenhuma cobrança pendente.</p>}
-          <div style={{ border: '1px solid #ccc', borderRadius: 8, padding: 16, maxWidth: 620, background: '#fff' }}>
-            <p style={{ margin: '0 0 8px' }}><strong>Assunto:</strong> {emailPreview.assunto}</p>
+          <div className="email-preview">
+            <p><strong>Assunto:</strong> {emailPreview.assunto}</p>
             <div dangerouslySetInnerHTML={{ __html: emailPreview.html }} />
           </div>
-          <p style={{ marginTop: 12 }}>
+          <p className="mt-12">
             <button onClick={() => void enviarTeste()} disabled={enviandoTeste}>{enviandoTeste ? 'Enviando…' : 'Enviar e-mail de teste para mim'}</button>{' '}
             <button onClick={() => void enviarManual()} disabled={enviandoManual || !config?.geral_ativo}>{enviandoManual ? 'Enviando…' : 'Enviar lembretes de hoje'}</button>
           </p>
           <p className="muted">O teste manda a prévia acima para adm.lucasimoveisx@gmail.com. “Enviar lembretes de hoje” dispara a rotina do dia agora, sem esperar as 09:00 — e só funciona com o geral ligado.</p>
           <h3>Ajustes do lembrete</h3>
-          <form onSubmit={salvarConfigLembretes} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={salvarConfigLembretes} className="form-narrow">
             <label>Dias antes do vencimento <input type="number" min={0} step={1} value={configForm.dias_antes} onChange={(e) => setConfigForm({ ...configForm, dias_antes: Number(e.target.value) || 0 })} /></label>
             <label className="check"><input type="checkbox" checked={configForm.enviar_no_dia} onChange={(e) => setConfigForm({ ...configForm, enviar_no_dia: e.target.checked })} /> Enviar também no dia do vencimento</label>
             <label>Dias depois do vencimento <input type="number" min={0} step={1} value={configForm.dias_depois} onChange={(e) => setConfigForm({ ...configForm, dias_depois: Number(e.target.value) || 0 })} /></label>
@@ -2937,7 +2991,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="muted">Todos os acessos num só lugar: quem entra, com qual papel, se está ativo e quando entrou pela última vez. Daqui você reenvia convite, reenvia o e-mail de redefinição de senha e ativa ou desativa um acesso — sem precisar abrir outra tela.</p>
           <h3>Gerar convite — a pessoa cria a própria conta</h3>
           <p className="muted">Você não precisa criar a conta de ninguém: gere o código, mande o link, e a pessoa cria e-mail e senha sozinha. O código vale 7 dias e só pode ser usado uma vez.</p>
-          <form onSubmit={gerarConvite} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+          <form onSubmit={gerarConvite} className="form-narrow">
             <label>
               Papel
               <select value={novoConvite.papel} onChange={(e) => setNovoConvite({ ...novoConvite, papel: e.target.value as Papel })}>
@@ -2986,7 +3040,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                     <td>{ROTULO_PAPEL[cv.papel]}</td>
                     <td>{cv.email_permitido ?? '—'}</td>
                     <td>{new Date(cv.expira_em).toLocaleDateString('pt-BR')}</td>
-                    <td>{statusConvite(cv)}</td>
+                    <td><StatusBadge valor={statusConvite(cv)} /></td>
                     <td>
                       <button className="btn-sm" onClick={() => { copiarTexto(linkConvite(cv.codigo)); setMsg('Link copiado.') }}>Copiar link</button>{' '}
                       <a href={linkEmailConvite(cv)}>Reenviar</a>{' '}

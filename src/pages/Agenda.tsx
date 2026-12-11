@@ -332,7 +332,7 @@ export default function Agenda(props: AgendaProps) {
               {ev.aba && <button type="button" className="btn-sm" onClick={() => onIrParaAba(ev.aba!)}>Abrir em {ev.aba}</button>}
             </div>
             {adiando?.id === ev.id ? (
-              <p className="acao-linha" style={{ marginTop: 8 }}>
+              <p className="acao-linha mt-8">
                 <label>Nova data <input type="date" value={adiando.data} onChange={(e) => setAdiando({ id: ev.id, data: e.target.value })} /></label>
                 <button
                   type="button"
@@ -347,7 +347,7 @@ export default function Agenda(props: AgendaProps) {
                 <button type="button" className="btn-sm" onClick={() => setAdiando(null)}>Cancelar</button>
               </p>
             ) : (
-              <p style={{ marginTop: 8 }}>
+              <p className="mt-8">
                 <button type="button" className="btn-sm" disabled={!agendaPronta} onClick={() => setAdiando({ id: ev.id, data: somarDias(ev.data, 1) })}>Adiar…</button>
               </p>
             )}
@@ -371,14 +371,14 @@ export default function Agenda(props: AgendaProps) {
         {' '}Hoje: <strong>{deHoje.length}</strong> • Atrasadas: <strong>{atrasadas.length}</strong> • Próximos 7 dias: <strong>{proximos7.length}</strong>
       </p>
 
-      <div className="acao-linha" style={{ marginBottom: 12 }}>
-        <label style={{ minWidth: 180 }}>Categoria
+      <div className="filtros">
+        <label>Categoria
           <select value={filtroCategoria} onChange={(e) => setFiltroCategoria(e.target.value as 'todas' | CategoriaEvento)}>
             <option value="todas">Todas</option>
             {CATEGORIAS.map((c) => <option key={c.valor} value={c.valor}>{c.rotulo}</option>)}
           </select>
         </label>
-        <label style={{ minWidth: 220 }}>Contrato
+        <label>Contrato
           <select value={filtroContrato} onChange={(e) => setFiltroContrato(e.target.value)}>
             <option value="">Todos os contratos</option>
             {contratos.filter((c) => ehLocacao(c) && (String(c.status) === 'ativo' || String(c.status) === 'aguardando_chaves')).map((c) => (
@@ -391,7 +391,7 @@ export default function Agenda(props: AgendaProps) {
       <section>
         <div className="agenda-mes-nav">
           <button type="button" className="btn-sm" onClick={() => setMes(mesSeguinte(mes, -1))}>‹ Mês anterior</button>
-          <h3 style={{ margin: 0 }}>{nomeMesCompetencia(mes)}</h3>
+          <h3>{nomeMesCompetencia(mes)}</h3>
           <button type="button" className="btn-sm" onClick={() => { setMes(mesAtualISO()); setDiaSelecionado(hoje) }}>Hoje</button>
           <button type="button" className="btn-sm" onClick={() => setMes(mesSeguinte(mes, 1))}>Próximo mês ›</button>
         </div>
@@ -422,7 +422,7 @@ export default function Agenda(props: AgendaProps) {
             </div>
           ))}
         </div>
-        <h3 style={{ marginTop: 16 }}>{formatarData(diaSelecionado)}</h3>
+        <h3 className="mt-16">{formatarData(diaSelecionado)}</h3>
         {doDiaSelecionado.length === 0
           ? <p className="muted">Nada marcado neste dia.</p>
           : doDiaSelecionado.map((ev) => <CartaoEvento key={ev.id} ev={ev} />)}
@@ -451,7 +451,7 @@ export default function Agenda(props: AgendaProps) {
 
       <section>
         <h3>{editandoId ? 'Editar tarefa' : 'Nova tarefa'}</h3>
-        <form onSubmit={salvarTarefa} style={{ display: 'grid', gap: 8, maxWidth: 520 }}>
+        <form onSubmit={salvarTarefa} className="form-grid form-narrow">
           <label>Título <input value={formTarefa.titulo} onChange={(e) => setFormTarefa({ ...formTarefa, titulo: e.target.value })} placeholder="Ex.: Ligar para o Claudio sobre o armário" /></label>
           <label>Data <input type="date" value={formTarefa.data} onChange={(e) => setFormTarefa({ ...formTarefa, data: e.target.value })} /></label>
           <label>Categoria
@@ -481,7 +481,7 @@ export default function Agenda(props: AgendaProps) {
         {CATEGORIAS.filter((c) => c.valor !== 'tarefa').map((c) => {
           const desligada = categoriasDesligadas.includes(c.valor)
           return (
-            <label key={c.valor} className="check" style={{ marginBottom: 8 }}>
+            <label key={c.valor} className="check mb-8">
               <input
                 type="checkbox"
                 checked={!desligada}
@@ -504,7 +504,7 @@ export default function Agenda(props: AgendaProps) {
               const idManual = ev.origem === 'manual' ? Number(ev.id.replace('manual-', '')) : null
               return (
                 <article key={ev.id} className="agenda-evento resolvido">
-                  <p style={{ margin: 0 }}>
+                  <p className="m-0">
                     <span className="agenda-evento-data">{formatarData(ev.data)}</span>{' '}
                     <strong>{ev.titulo}</strong>{' '}
                     <span className="badge">{ROTULO_CATEGORIA[ev.categoria]}</span>{' '}

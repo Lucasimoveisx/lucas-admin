@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { consultarPortal, type DadosPortal, type BoletoPortal } from '../lib/portal'
+import StatusBadge from '../components/StatusBadge'
 import { registrarErro, registrarSucesso, minutosRestantesBloqueio } from '../lib/bloqueio'
 import { qrCodePix } from '../lib/qrcode'
 import { formatarReais, formatarData } from '../lib/formatar'
@@ -62,7 +63,7 @@ export default function Portal() {
       <div className="auth-wrap">
         <main className="auth-card">
           <h1>Portal do Inquilino</h1>
-          <p className="muted" style={{ textAlign: 'center' }}>Digite o código de acesso do seu contrato.</p>
+          <p className="muted text-center">Digite o código de acesso do seu contrato.</p>
           <form onSubmit={acessar}>
             <label>Código do contrato
               <input required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: ABC123" maxLength={6} />
@@ -92,10 +93,11 @@ export default function Portal() {
         <section>
           <h3>Suas cobranças</h3>
           {dados.cobrancas.map((c) => (
-            <div key={c.id as number} className="card" style={{ marginBottom: 12 }}>
-              <p>{String(c.descricao)} — {formatarReais(Number(c.valor))} — vence {formatarData(c.vencimento)} — {String(c.status)}</p>
+            <div key={c.id as number} className="card cobranca-card">
+              <p className="cobranca-topo"><span>{String(c.descricao)}</span><span className="cobranca-valor">{formatarReais(Number(c.valor))}</span></p>
+              <p className="cobranca-detalhe">Vence {formatarData(c.vencimento)} • <StatusBadge valor={String(c.status)} /></p>
               {dados.boletos.filter((b) => b.cobranca_id === c.id).map((b) => (
-                <div key={b.id as number}>
+                <div key={b.id as number} className="pix-bloco">
                   <p><strong>Pix copia e cola:</strong></p>
                   <code>{String(b.pix_copia_cola)}</code>
                   <p><button onClick={() => mostrarQr(b)}>Mostrar QR Code</button></p>
@@ -110,7 +112,7 @@ export default function Portal() {
         <section>
           <h3>Seus chamados</h3>
           {dados.chamados.map((ch) => (
-            <p key={ch.id as number}>{String(ch.protocolo)} — {String(ch.titulo)} — {String(ch.status)}</p>
+            <p key={ch.id as number}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={String(ch.status)} /></p>
           ))}
           {dados.chamados.length === 0 && <p className="muted">Nenhum chamado aberto.</p>}
         </section>

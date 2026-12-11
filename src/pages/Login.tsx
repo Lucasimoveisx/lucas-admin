@@ -106,28 +106,28 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
           </svg>
         </div>
         <h1>Sistema de Administração de Imóveis</h1>
-        <p style={{ textAlign: 'center', color: '#b98a1f', fontWeight: 600, letterSpacing: '0.08em', marginTop: '-8px' }}>Exclusivo Lucas ImoveisX</p>
+        <p className="auth-marca">Exclusivo Lucas ImoveisX</p>
         {modoRecuperacao ? (
           <>
-            <p className="muted" style={{ textAlign: 'center' }}>Crie sua senha nova para entrar no painel.</p>
+            <p className="muted text-center">Crie sua senha nova para entrar no painel.</p>
             <form onSubmit={redefinir}>
               <label>Nova senha <input required type="password" value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} /></label>
               <label>Repita a nova senha <input required type="password" value={novaSenha2} onChange={(e) => setNovaSenha2(e.target.value)} /></label>
               {erro && <p className="erro">{erro}</p>}
               <button type="submit">Criar senha nova</button>
-              <p style={{ textAlign: 'center' }}>
+              <p className="text-center">
                 <button type="button" className="btn-link" onClick={() => void voltarAoLogin()}>Voltar ao login</button>
               </p>
             </form>
           </>
         ) : (
           <>
-            <p className="muted" style={{ textAlign: 'center' }}>Entre com e-mail e senha.</p>
+            <p className="muted text-center">Entre com e-mail e senha.</p>
             <form onSubmit={entrar}>
               <label>E-mail <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
               <label>Senha <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
               {erro && <p className="erro">{erro}</p>}
-              {ok && <p style={{ color: '#2e7d32' }}>{ok}</p>}
+              {ok && <p className="ok">{ok}</p>}
               <button type="submit">Entrar no painel</button>
             </form>
             <div className="auth-links">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import { formatarReais, formatarData } from '../lib/formatar'
+import StatusBadge from '../components/StatusBadge'
 
 // Área do locador: só os próprios imóveis, contratos, demonstrativos e chamados.
 // Não vê taxa de administração de outros, nem dados de outros proprietários.
@@ -46,7 +47,7 @@ export default function Locador({ perfil, onSair }: { perfil: Profile; onSair: (
         </section>
         <section>
           <h3>Meus contratos</h3>
-          {contratos.map((c) => <p key={c.id as number}>{String(c.inquilino_nome)} — aluguel {formatarReais(Number(c.aluguel))} — vence dia {String(c.dia_vencimento)} — de {formatarData(c.inicio)} a {formatarData(c.fim)} — {String(c.status)}</p>)}
+          {contratos.map((c) => <p key={c.id as number}>{String(c.inquilino_nome)} — aluguel {formatarReais(Number(c.aluguel))} — vence dia {String(c.dia_vencimento)} — de {formatarData(c.inicio)} a {formatarData(c.fim)} — <StatusBadge valor={String(c.status)} /></p>)}
           {contratos.length === 0 && <p className="muted">Nenhum contrato vinculado ao seu acesso.</p>}
         </section>
         <section>
@@ -57,7 +58,7 @@ export default function Locador({ perfil, onSair }: { perfil: Profile; onSair: (
         </section>
         <section>
           <h3>Chamados dos meus imóveis</h3>
-          {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — {String(c.status)}</p>)}
+          {chamados.map((c) => <p key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — <StatusBadge valor={String(c.status)} /></p>)}
           {chamados.length === 0 && <p className="muted">Nenhum chamado.</p>}
         </section>
       </main>
