@@ -30,6 +30,11 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
 - **Ver como inquilina:** em cada contrato, botão que abre a
   pré-visualização do Portal como a inquilina vê (só leitura — não
   paga, não abre chamado, não altera nada) e registra na auditoria.
+- **Ver como proprietário:** em cada contrato de locação (ativo ou
+  aguardando chaves), botão que abre a pré-visualização da área do
+  proprietário como ele vê (só leitura — não edita, não cria, não
+  altera nada) e registra na auditoria. Se a conta do proprietário
+  ainda não foi vinculada, a prévia mostra só este contrato e avisa.
 - **Anexos de contrato:** na aba **Anexos**, os PDFs dos contratos ficam
   guardados numa pasta por inquilina, só a administração vê. O PDF é
   lido no navegador com pdf.js (nada vai para serviço externo) e o
