@@ -36,7 +36,28 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
   sistema preenche imóvel e contrato — com tela de revisão e validações
   (caução = 3× aluguel, taxa 10% a partir do 2º aluguel, vigência e
   vencimento) — e nada é salvo sem você confirmar na revisão. A
-  comissão da intermediação é mostrada só para conferência.
+  comissão da intermediação é mostrada só para conferência. Dá para
+  guardar também **termos** (ex.: termo de ciência da moradora, termo
+  do armário), de preferência vinculados ao contrato de locação.
+- **Vários contratos por imóvel:** um imóvel pode ter locação,
+  administração e intermediação ao mesmo tempo, um de cada tipo. Só a
+  locação gera cobranças, lembretes, código de portal e eventos de
+  chaves/laudo na agenda; administração e intermediação são só
+  documentos. Duas locações no mesmo período continuam bloqueadas.
+- **Cadastro automático com opção manual:** na revisão da leitura do
+  PDF, o botão **Cadastrar automaticamente** cria o imóvel (ou
+  reutiliza o que já existe, sem duplicar) e o contrato com o tipo
+  detectado, e guarda o anexo vinculado. O contrato nasce desligado
+  ("aguardando chaves"). A opção manual — **Salvar anexo e aplicar aos
+  formulários** — continua sempre ao lado: a escolha é sua.
+- **Interruptor Ativo / Aguardando chaves:** o contrato nasce desligado
+  e só vira ativo na entrega das chaves — ligue no formulário ou no
+  interruptor da lista de contratos. O interruptor (do contrato e do
+  imóvel) sempre pede confirmação ("Tem certeza?") antes de ligar ou
+  desligar, para não acontecer por acidente. Só a locação ativa gera cobranças,
+  lembretes e portal; a aguardando chaves gera só o evento de entrega
+  das chaves na agenda. Imóvel também tem interruptor Ativo/Inativo na
+  lista (só marcação: imóvel inativo continua podendo receber contrato).
 - **Imóveis e contratos:** cadastro, vigência, dia de vencimento, caução.
 - **Taxa de administração:** 10% — só a partir do 2º aluguel recebido
   (configurável por contrato, vale para o painel e para os repasses).
@@ -114,7 +135,14 @@ vem cadastrado — você cadastra tudo do zero, com os dados reais.
    automáticos e avisa que falta rodá-la — concluir, ignorar, adiar
    e criar tarefas ficam desligados. Pode rodar mais de uma vez sem
    erro.
-8. Confira que as tabelas foram criadas em **Table Editor** e que o
+8. Repita o passo com `supabase/migrations/0008_multiplos_contratos_termos.sql`
+   — ela adiciona o tipo do contrato (`locacao`, `administracao`,
+   `intermediacao`), o estado "aguardando chaves" e o interruptor
+   Ativo/Inativo do imóvel, e libera o tipo "termo" nos anexos. Rode
+   ANTES de publicar o código novo. Pode rodar mais de uma vez sem
+   erro. Sem ela, o cadastro de contrato salva sem o tipo e avisa na
+   tela, e o interruptor do imóvel não funciona.
+9. Confira que as tabelas foram criadas em **Table Editor** e que o
    RLS está ativado (as policies estão nas migrations).
 
 > Alternativa com CLI: `npm i -g supabase`, `supabase link --project-ref
@@ -195,11 +223,14 @@ as cobranças do mês. O código do Portal do Inquilino é gerado
 automaticamente no cadastro do contrato.
 
 > Atalho: na aba **Anexos**, leia o PDF do contrato de locação (ou de
-> administração) e confirme na revisão — o sistema preenche o imóvel
-> e o contrato para você, e guarda o PDF na pasta da inquilina. Depois
-> é só conferir, salvar o imóvel e salvar o contrato. O parcelamento
-> do IPTU (10x de fev a nov) não está escrito no contrato — o sistema
-> preenche R$ 60 e você confirma o parcelamento no imóvel.
+> administração) e confirme na revisão — o botão **Cadastrar
+> automaticamente** cria o imóvel (ou reutiliza o que já existe) e o
+> contrato com o tipo certo, e guarda o PDF na pasta da inquilina. Se
+> preferir conferir e digitar, use **Salvar anexo e aplicar aos
+> formulários**. O contrato nasce desligado ("aguardando chaves") —
+> ligue no interruptor da lista de contratos na entrega das chaves. O
+> parcelamento do IPTU (10x de fev a nov) não está escrito no contrato
+> — o sistema preenche R$ 60 e você confirma o parcelamento no imóvel.
 
 ### 9. Convites — cada pessoa cria a própria conta
 
