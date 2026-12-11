@@ -25,6 +25,7 @@ import {
   jaEnviado,
   ROTULO_MOMENTO,
 } from '../lib/whatsapp'
+import { ehLocacao } from '../lib/imoveis'
 import {
   CATEGORIAS,
   ROTULO_CATEGORIA,
@@ -380,7 +381,7 @@ export default function Agenda(props: AgendaProps) {
         <label style={{ minWidth: 220 }}>Contrato
           <select value={filtroContrato} onChange={(e) => setFiltroContrato(e.target.value)}>
             <option value="">Todos os contratos</option>
-            {contratos.filter((c) => String(c.status) === 'ativo').map((c) => (
+            {contratos.filter((c) => ehLocacao(c) && (String(c.status) === 'ativo' || String(c.status) === 'aguardando_chaves')).map((c) => (
               <option key={Number(c.id)} value={String(c.id)}>{String(c.inquilino_nome)} — {formatarReais(Number(c.aluguel ?? 0))}/mês</option>
             ))}
           </select>
@@ -461,7 +462,7 @@ export default function Agenda(props: AgendaProps) {
           <label>Contrato (opcional)
             <select value={formTarefa.contrato_id} onChange={(e) => setFormTarefa({ ...formTarefa, contrato_id: e.target.value })}>
               <option value="">Sem vínculo</option>
-              {contratos.filter((c) => String(c.status) === 'ativo').map((c) => (
+              {contratos.filter((c) => ehLocacao(c) && (String(c.status) === 'ativo' || String(c.status) === 'aguardando_chaves')).map((c) => (
                 <option key={Number(c.id)} value={String(c.id)}>{String(c.inquilino_nome)}</option>
               ))}
             </select>

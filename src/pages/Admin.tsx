@@ -14,7 +14,7 @@ import { prorataDias, porLeitura, porRateio, valorMensalComProrata, taxaAdminist
 import { exportarBackup, validarBackup, baixarJson, type BackupFile } from '../lib/backup'
 import { registrarAuditoria } from '../lib/auditoria'
 import { formatarReais, formatarData, formatarDataHora, hojeISO, somarDias, somarMeses } from '../lib/formatar'
-import { TIPOS_IMOVEL, rotuloTipoImovel, INDICES_REAJUSTE, GARANTIAS, ROTULO_GARANTIA } from '../lib/imoveis'
+import { TIPOS_IMOVEL, rotuloTipoImovel, INDICES_REAJUSTE, GARANTIAS, ROTULO_GARANTIA, TIPOS_CONTRATO, tipoContrato, ehLocacao, rotuloTipoContrato, type TipoContrato } from '../lib/imoveis'
 import {
   listarConvites,
   criarConvite,
@@ -38,12 +38,14 @@ import {
   linhasRevisao,
   rotuloTipoDocumento,
   type DadosMesclados,
+  type ImovelExtraido,
 } from '../lib/contratosPdf'
 import {
   listarAnexos,
   enviarAnexo,
   baixarAnexo,
   excluirAnexo,
+  vincularAnexoContrato,
   erroAnexoAmigavel,
   ROTULO_TIPO_ANEXO,
   type AnexoContrato,
@@ -169,6 +171,10 @@ const ROTULO_TIPO_GERAL: Record<string, string> = {
   gas: 'Gás',
   internet: 'Internet',
   telefone: 'Telefone',
+  locacao: 'Locação',
+  administracao: 'Administração',
+  intermediacao: 'Intermediação',
+  termo: 'Termo',
 }
 
 const ROTULO_STATUS: Record<string, string> = {
@@ -176,6 +182,7 @@ const ROTULO_STATUS: Record<string, string> = {
   alugado: 'Alugado',
   manutencao: 'Em manutenção',
   ativo: 'Ativo',
+  aguardando_chaves: 'Aguardando chaves',
   encerrado: 'Encerrado',
   pendente: 'Pendente',
   pago: 'Pago',
@@ -213,6 +220,7 @@ function formatarCelula(coluna: string, valor: unknown): string {
   if (coluna === 'taxa_a_partir_do_aluguel') return `${valor}º aluguel`
   if (coluna === 'taxa_admin_pct' || coluna === 'taxa_pct') return `${valor}%`
   if (coluna === 'tipo') return ROTULO_TIPO_GERAL[String(valor)] ?? String(valor)
+  if (coluna === 'ativo') return valor ? 'Ativo' : 'Inativo'
   if (coluna === 'garantia') return ROTULO_GARANTIA[String(valor)] ?? String(valor)
   if (coluna === 'status') return ROTULO_STATUS[String(valor)] ?? String(valor)
   if (coluna === 'momento') return ROTULO_MOMENTO[String(valor)] ?? String(valor)
@@ -302,6 +310,8 @@ const IMOVEL_VAZIO: NovoImovel = {
 
 interface NovoContrato {
   imovel_id: string
+  tipo: TipoContrato
+  ativo: boolean // ligado = ativo; desligado = aguardando chaves
   inquilino_nome: string
   inquilino_email: string
   inquilino_contato: string
@@ -320,7 +330,7 @@ interface NovoContrato {
 }
 
 const CONTRATO_VAZIO: NovoContrato = {
-  imovel_id: '', inquilino_nome: '', inquilino_email: '', inquilino_contato: '',
+  imovel_id: '', tipo: 'locacao', ativo: false, inquilino_nome: '', inquilino_email: '', inquilino_contato: '',
   locador_nome: '', inicio: '', fim: '', dia_vencimento: 12, aluguel: 0,
   indice: 'ipca', garantia: 'caucao', caucao_valor: 0, taxa_admin_pct: 10,
   taxa_a_partir_do_aluguel: 2, lembretes_ativos: false, observacao: '',
@@ -523,34 +533,41 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setNovoContrato(CONTRATO_VAZIO)
   }
 
-  async function salvarContrato(e: React.FormEvent) {
-    e.preventDefault()
-    limparMensagens()
-    const c = novoContrato
-    if (!c.imovel_id) return setErro('Escolha o imóvel do contrato na lista.')
-    if (!c.inquilino_nome.trim() || !c.locador_nome.trim()) return setErro('Informe o nome da inquilina e do proprietário.')
-    if (!c.inicio || !c.fim) return setErro('Informe o início e o fim do contrato.')
-    if (c.fim <= c.inicio) return setErro('O fim do contrato precisa ser depois do início.')
-    if (!(c.aluguel > 0)) return setErro('O aluguel precisa ser maior que zero.')
-    if (c.dia_vencimento < 1 || c.dia_vencimento > 28) return setErro('O dia do vencimento precisa ser de 1 a 28.')
-    if (c.taxa_admin_pct < 0 || c.taxa_admin_pct > 100) return setErro('A taxa precisa ser de 0 a 100%.')
-    if (c.taxa_a_partir_do_aluguel < 1) return setErro('A taxa precisa começar a partir do 1º aluguel ou depois.')
-    const sobrepoe = contratos.some((ct) => {
-      if (Number(ct.imovel_id) !== Number(c.imovel_id) || ct.status !== 'ativo') return false
-      return c.inicio <= String(ct.fim) && c.fim >= String(ct.inicio)
-    })
-    if (sobrepoe) return setErro('Este imóvel já tem um contrato ativo nesse período. Encerre o contrato atual ou ajuste as datas.')
-    const imovelEscolhido = imoveis.find((i) => Number(i.id) === Number(c.imovel_id))
-    // Código do portal: 6 caracteres; confere se já existe antes de salvar.
-    let codigo = ''
+  // Gera um código de portal único (6 caracteres). Devolve null se não conseguir.
+  async function gerarCodigoPortalUnico(): Promise<string | null> {
     for (let tentativa = 0; tentativa < 5; tentativa++) {
       const candidato = gerarCodigoPortal()
       const { data } = await supabase.from('contratos').select('id').eq('codigo_portal', candidato).maybeSingle()
-      if (!data) { codigo = candidato; break }
+      if (!data) return candidato
     }
-    if (!codigo) return setErro('Não consegui gerar o código do portal. Tente de novo.')
-    const { data: criado, error } = await supabase.from('contratos').insert({
+    return null
+  }
+
+  // Insere o contrato no banco. A trava é por tipo: um imóvel pode ter
+  // locação, administração e intermediação ao mesmo tempo, mas não duas
+  // locações no mesmo período — ativas ou aguardando chaves. Só a locação
+  // ATIVA ganha código de portal (administração, intermediação e locação
+  // aguardando chaves são documentais). Devolve o id e o código, ou o
+  // texto do erro em português simples.
+  async function inserirContrato(c: NovoContrato): Promise<{ id: number; codigo: string | null } | string> {
+    const tipo = c.tipo
+    const statusNovo = c.ativo ? 'ativo' : 'aguardando_chaves'
+    const sobrepoe = contratos.some((ct) => {
+      if (Number(ct.imovel_id) !== Number(c.imovel_id)) return false
+      if (String(ct.status) !== 'ativo' && String(ct.status) !== 'aguardando_chaves') return false
+      if (tipoContrato(ct) !== tipo) return false
+      return c.inicio <= String(ct.fim) && c.fim >= String(ct.inicio)
+    })
+    if (sobrepoe) return `Este imóvel já tem um contrato de ${rotuloTipoContrato(tipo)} nesse período (ativo ou aguardando chaves). Encerre o contrato atual ou ajuste as datas.`
+    // Código do portal: 6 caracteres, só para locação ativa.
+    let codigo: string | null = null
+    if (tipo === 'locacao' && c.ativo) {
+      codigo = await gerarCodigoPortalUnico()
+      if (!codigo) return 'Não consegui gerar o código do portal. Tente de novo.'
+    }
+    const payload: Record<string, unknown> = {
       imovel_id: Number(c.imovel_id),
+      tipo,
       inquilino_nome: c.inquilino_nome.trim(),
       inquilino_email: c.inquilino_email.trim() || null,
       inquilino_contato: c.inquilino_contato.trim() || null,
@@ -567,19 +584,62 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       codigo_portal: codigo,
       lembretes_ativos: c.lembretes_ativos,
       observacao: c.observacao.trim() || null,
-      status: 'ativo',
-    }).select('id').single()
-    if (error) {
-      if (error.code === '23505' || /duplicate key/i.test(error.message)) {
-        return setErro('O código do portal colidiu com outro contrato. Tente salvar de novo.')
-      }
-      return setErro(erroAmigavel(error, 'Não consegui cadastrar o contrato.'))
+      status: statusNovo,
     }
-    // O imóvel passa a alugado.
-    await supabase.from('imoveis').update({ status: 'alugado' }).eq('id', Number(c.imovel_id))
-    await registrarAuditoria('criar', 'contratos', (criado as { id?: number } | null)?.id, `${c.inquilino_nome.trim()} — ${String(imovelEscolhido?.titulo ?? '')} — código ${codigo}`)
+    // O banco pode ainda não ter a coluna tipo (migration 0008): se ele
+    // recusar a coluna, tenta de novo sem ela e avisa — nunca trava.
+    let semTipo = false
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      const { data: criado, error } = await supabase.from('contratos').insert(payload).select('id').single()
+      if (!error) {
+        const resultado = { id: Number((criado as { id?: number } | null)?.id), codigo }
+        if (semTipo) {
+          setMsg('Contrato cadastrado, mas o tipo não foi salvo — o banco ainda não tem essa coluna (aplique a migration 0008 no Supabase).')
+        }
+        return resultado
+      }
+      if (error.code === '23505' || /duplicate key/i.test(error.message)) {
+        return 'O código do portal colidiu com outro contrato. Tente salvar de novo.'
+      }
+      if (colunaInexistente(error) === 'tipo' && 'tipo' in payload) {
+        delete payload.tipo
+        semTipo = true
+        continue
+      }
+      return erroAmigavel(error, 'Não consegui cadastrar o contrato.')
+    }
+    return 'Não consegui cadastrar o contrato. Tente de novo.'
+  }
+
+  async function salvarContrato(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    const c = novoContrato
+    if (!c.imovel_id) return setErro('Escolha o imóvel do contrato na lista.')
+    if (!c.inquilino_nome.trim() || !c.locador_nome.trim()) return setErro('Informe o nome da inquilina e do proprietário.')
+    if (!c.inicio || !c.fim) return setErro('Informe o início e o fim do contrato.')
+    if (c.fim <= c.inicio) return setErro('O fim do contrato precisa ser depois do início.')
+    if (!(c.aluguel > 0)) return setErro('O aluguel precisa ser maior que zero.')
+    if (c.dia_vencimento < 1 || c.dia_vencimento > 28) return setErro('O dia do vencimento precisa ser de 1 a 28.')
+    if (c.taxa_admin_pct < 0 || c.taxa_admin_pct > 100) return setErro('A taxa precisa ser de 0 a 100%.')
+    if (c.taxa_a_partir_do_aluguel < 1) return setErro('A taxa precisa começar a partir do 1º aluguel ou depois.')
+    const imovelEscolhido = imoveis.find((i) => Number(i.id) === Number(c.imovel_id))
+    const resultado = await inserirContrato(c)
+    if (typeof resultado === 'string') return setErro(resultado)
+    // Só a locação ATIVA deixa o imóvel alugado; aguardando chaves,
+    // administração e intermediação não mudam o status do imóvel.
+    if (c.tipo === 'locacao' && c.ativo) {
+      await supabase.from('imoveis').update({ status: 'alugado' }).eq('id', Number(c.imovel_id))
+    }
+    await registrarAuditoria('criar', 'contratos', resultado.id, `${rotuloTipoContrato(c.tipo)} — ${c.inquilino_nome.trim()} — ${String(imovelEscolhido?.titulo ?? '')} — ${c.ativo ? 'ativo' : 'aguardando chaves'}${resultado.codigo ? ` — código ${resultado.codigo}` : ''}`)
     limparContrato()
-    setMsg(`Contrato cadastrado! Código do Portal da inquilina: ${codigo} — anote e entregue a ela. Próximo passo: gerar a cobrança do mês na aba Financeiro.`)
+    setMsg(
+      c.tipo === 'locacao' && c.ativo
+        ? `Contrato de locação cadastrado e ativo! Código do Portal da inquilina: ${resultado.codigo} — anote e entregue a ela. Próximo passo: gerar a cobrança do mês na aba Financeiro.`
+        : c.tipo === 'locacao'
+          ? 'Contrato de locação cadastrado como "aguardando chaves" (desligado). Ele não gera cobranças nem lembretes até você ligar na entrega das chaves — o interruptor está na lista de contratos.'
+          : `Contrato de ${rotuloTipoContrato(c.tipo).toLowerCase()} cadastrado e vinculado ao imóvel. Ele é só documental: não gera cobranças, lembretes nem código de portal.`,
+    )
     carregar()
   }
 
@@ -599,6 +659,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setNovoContrato({
       ...CONTRATO_VAZIO,
       imovel_id: String(c.imovel_id),
+      tipo: tipoContrato(c),
       inquilino_nome: String(c.inquilino_nome ?? ''),
       inquilino_email: String(c.inquilino_email ?? ''),
       inquilino_contato: String(c.inquilino_contato ?? ''),
@@ -633,13 +694,86 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     if (dataSaida < hojeISO()) return setErro('A data de saída não pode ser no passado.')
     const { error } = await supabase.from('contratos').update({ status: 'encerrado', fim: dataSaida }).eq('id', Number(encerrando.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui encerrar o contrato.'))
-    const outrosAtivos = contratos.some((ct) => Number(ct.imovel_id) === Number(encerrando.imovel_id) && ct.status === 'ativo' && Number(ct.id) !== Number(encerrando.id))
+    // O imóvel só volta para vago quando não há outra LOCAÇÃO ativa;
+    // administração e intermediação ativas não seguram o imóvel.
+    const outrosAtivos = contratos.some((ct) => Number(ct.imovel_id) === Number(encerrando.imovel_id) && ct.status === 'ativo' && ehLocacao(ct) && Number(ct.id) !== Number(encerrando.id))
     if (!outrosAtivos) {
       await supabase.from('imoveis').update({ status: 'vago' }).eq('id', Number(encerrando.imovel_id))
     }
     await registrarAuditoria('encerrar', 'contratos', Number(encerrando.id), `${String(encerrando.inquilino_nome)} — saída em ${formatarData(dataSaida)}`)
     setMsg(`Contrato encerrado. Saída em ${formatarData(dataSaida)} e o imóvel voltou para vago.`)
     setEncerrando(null)
+    carregar()
+  }
+
+  // Interruptor Ativo / Aguardando chaves (liga na entrega das chaves).
+  // Encerrado não volta por aqui. Ao ativar uma locação sem código, gera
+  // o código do portal; o código, uma vez gerado, é preservado. Nada é
+  // apagado ao ligar ou desligar (alugueis_recebidos continua).
+  async function alternarAtivoContrato(c: Row) {
+    if (String(c.status) === 'encerrado') return
+    const vaiAtivar = String(c.status) !== 'ativo'
+    const tipoRotulo = rotuloTipoContrato(tipoContrato(c)).toLowerCase()
+    const confirmado = confirm(
+      vaiAtivar
+        ? ehLocacao(c)
+          ? `Tem certeza que quer ativar o contrato de locação de ${String(c.inquilino_nome)}? Ele passa a gerar cobranças e lembretes, e o código do Portal será criado.`
+          : `Tem certeza que quer ativar o contrato de ${tipoRotulo} de ${String(c.inquilino_nome)}?`
+        : ehLocacao(c)
+          ? `Tem certeza que quer voltar o contrato de locação de ${String(c.inquilino_nome)} para "aguardando chaves"? Ele para de gerar cobranças e lembretes.`
+          : `Tem certeza que quer voltar o contrato de ${tipoRotulo} de ${String(c.inquilino_nome)} para "aguardando chaves"?`,
+    )
+    if (!confirmado) return
+    limparMensagens()
+    const novoStatus = vaiAtivar ? 'ativo' : 'aguardando_chaves'
+    let codigo: string | null = String(c.codigo_portal ?? '') || null
+    if (vaiAtivar && ehLocacao(c) && !codigo) {
+      codigo = await gerarCodigoPortalUnico()
+      if (!codigo) return setErro('Não consegui gerar o código do portal. Tente de novo.')
+    }
+    const { error } = await supabase.from('contratos').update({ status: novoStatus, codigo_portal: codigo }).eq('id', Number(c.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui mudar o contrato.'))
+    if (ehLocacao(c)) {
+      if (vaiAtivar) {
+        await supabase.from('imoveis').update({ status: 'alugado' }).eq('id', Number(c.imovel_id))
+      } else {
+        const outraLocacaoAtiva = contratos.some((ct) => Number(ct.imovel_id) === Number(c.imovel_id) && ct.status === 'ativo' && ehLocacao(ct) && Number(ct.id) !== Number(c.id))
+        if (!outraLocacaoAtiva) {
+          await supabase.from('imoveis').update({ status: 'vago' }).eq('id', Number(c.imovel_id))
+        }
+      }
+    }
+    await registrarAuditoria(vaiAtivar ? 'ativar' : 'desativar', 'contratos', Number(c.id), `${rotuloTipoContrato(tipoContrato(c))} — ${String(c.inquilino_nome)} — ${vaiAtivar ? 'ativo' : 'aguardando chaves'}${codigo ? ` — código ${codigo}` : ''}`)
+    setMsg(
+      vaiAtivar
+        ? ehLocacao(c)
+          ? `Contrato de locação ativado! Código do Portal da inquilina: ${codigo} — anote e entregue a ela. Agora ele já gera cobranças e lembretes.`
+          : `Contrato de ${rotuloTipoContrato(tipoContrato(c)).toLowerCase()} ativado.`
+        : 'Contrato voltou para "aguardando chaves". Não gera cobranças nem lembretes até ligar de novo.',
+    )
+    carregar()
+  }
+
+  // Interruptor Ativo / Inativo do imóvel (só marcação na lista: imóvel
+  // inativo continua podendo receber contrato).
+  async function alternarAtivoImovel(imovelRow: Row) {
+    const atual = imovelRow.ativo !== false // linhas antigas contam como ativas
+    const confirmado = confirm(
+      atual
+        ? `Tem certeza que quer desativar o imóvel "${String(imovelRow.titulo)}"? Ele fica marcado como inativo na lista.`
+        : `Tem certeza que quer ativar o imóvel "${String(imovelRow.titulo)}"?`,
+    )
+    if (!confirmado) return
+    limparMensagens()
+    const { error } = await supabase.from('imoveis').update({ ativo: !atual }).eq('id', Number(imovelRow.id))
+    if (error) {
+      if (colunaInexistente(error) === 'ativo') {
+        return setErro('O interruptor do imóvel precisa da migration 0008 aplicada no Supabase (coluna "ativo").')
+      }
+      return setErro(erroAmigavel(error, 'Não consegui mudar o imóvel.'))
+    }
+    await registrarAuditoria(atual ? 'desativar' : 'ativar', 'imoveis', Number(imovelRow.id), `${String(imovelRow.titulo)} — ${atual ? 'inativo' : 'ativo'}`)
+    setMsg(`Imóvel ${atual ? 'desativado' : 'ativado'}: ${String(imovelRow.titulo)}.`)
     carregar()
   }
 
@@ -673,6 +807,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     let geradas = 0
     for (const ct of contratos as Row[]) {
       if (ct.status !== 'ativo') continue
+      // Só a locação gera cobranças; administração e intermediação são documentais.
+      if (!ehLocacao(ct)) continue
       const imovel = imoveis.find((i) => i.id === ct.imovel_id)
       const r = valorMensalComProrata(Number(ct.aluguel), String(ct.inicio), String(ct.fim), competencia)
       if (r.valor <= 0) continue
@@ -1253,30 +1389,69 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     }
   }
 
-  /** Aplica os dados lidos aos formulários de imóvel e de contrato (rascunho). */
-  function aplicarRevisao(dados: DadosMesclados) {
+  // --- Cadastro automático a partir da leitura do PDF ---
+  /** Compara textos sem acento, maiúsculas e pontuação. */
+  function normalizarTexto(s: string): string {
+    return s
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+  }
+
+  /** Procura o imóvel lido entre os já cadastrados: matrícula, endereço
+   *  ou título iguais. Se achar, o cadastro automático REUTILIZA o
+   *  imóvel em vez de criar outro igual. */
+  function encontrarImovelExistente(im: ImovelExtraido): Row | undefined {
+    const matricula = String(im.matricula.valor ?? '').replace(/\D/g, '')
+    if (matricula) {
+      const porMatricula = imoveis.find((i) => String(i.matricula ?? '').replace(/\D/g, '') === matricula)
+      if (porMatricula) return porMatricula
+    }
+    const endereco = normalizarTexto(String(im.endereco.valor ?? ''))
+    if (endereco) {
+      const porEndereco = imoveis.find((i) => normalizarTexto(String(i.endereco ?? '')) === endereco)
+      if (porEndereco) return porEndereco
+    }
+    const titulo = normalizarTexto(String(im.titulo.valor ?? ''))
+    if (titulo) {
+      return imoveis.find((i) => normalizarTexto(String(i.titulo ?? '')) === titulo)
+    }
+    return undefined
+  }
+
+  /** Aplica os dados lidos aos formulários de imóvel e de contrato (rascunho).
+   *  Se o imóvel já existe, não preenche o formulário de imóvel — vai
+   *  direto para a aba Contratos com o imóvel existente já escolhido, para
+   *  não criar um imóvel duplicado. Devolve o imóvel existente, se houver. */
+  function aplicarRevisao(dados: DadosMesclados): Row | undefined {
     const im = dados.imovel
     const ct = dados.contrato
-    setImovel({
-      ...IMOVEL_VAZIO,
-      titulo: im.titulo.valor ?? '',
-      tipo: im.tipo.valor ?? 'apartamento',
-      endereco: im.endereco.valor ?? '',
-      bairro: im.bairro.valor ?? '',
-      cidade: im.cidade.valor ?? 'Jundiaí',
-      proprietario_nome: im.proprietario_nome.valor ?? '',
-      aluguel: im.aluguel.valor ?? 0,
-      condominio: im.condominio.valor ?? 0,
-      iptu_mensal: im.iptu_mensal.valor ?? 0,
-      area_privativa: im.area_privativa.valor ?? 0,
-      vagas_garagem: im.vagas_garagem.valor ?? 0,
-      quartos: 0,
-      matricula: im.matricula.valor ?? '',
-      observacao: `Importado do PDF em ${hojeISO()} — confira antes de salvar.`,
-    })
-    const existente = imoveis.find((i) => String(i.titulo).toLowerCase() === (im.titulo.valor ?? '').toLowerCase())
+    const existente = encontrarImovelExistente(im)
+    const tipoLido = dados.leituras[0]?.tipo
+    if (!existente) {
+      setImovel({
+        ...IMOVEL_VAZIO,
+        titulo: im.titulo.valor ?? '',
+        tipo: im.tipo.valor ?? 'apartamento',
+        endereco: im.endereco.valor ?? '',
+        bairro: im.bairro.valor ?? '',
+        cidade: im.cidade.valor ?? 'Jundiaí',
+        proprietario_nome: im.proprietario_nome.valor ?? '',
+        aluguel: im.aluguel.valor ?? 0,
+        condominio: im.condominio.valor ?? 0,
+        iptu_mensal: im.iptu_mensal.valor ?? 0,
+        area_privativa: im.area_privativa.valor ?? 0,
+        vagas_garagem: im.vagas_garagem.valor ?? 0,
+        quartos: 0,
+        matricula: im.matricula.valor ?? '',
+        observacao: `Importado do PDF em ${hojeISO()} — confira antes de salvar.`,
+      })
+    }
     setNovoContrato({
       ...CONTRATO_VAZIO,
+      tipo: tipoLido === 'administracao' || tipoLido === 'intermediacao' ? tipoLido : 'locacao',
       imovel_id: existente ? String(existente.id) : '',
       inquilino_nome: ct.inquilino_nome.valor ?? '',
       inquilino_email: '',
@@ -1294,7 +1469,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       lembretes_ativos: false,
       observacao: `Importado do PDF em ${hojeISO()} — confira antes de salvar.`,
     })
-    setAba('Imóveis')
+    setAba(existente ? 'Contratos' : 'Imóveis')
+    return existente
   }
 
   /** Guarda o anexo (se ainda não foi guardado) e, se pedido, aplica aos formulários. */
@@ -1318,15 +1494,132 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         })
         await registrarAuditoria('criar', 'anexos_contrato', anexo.id, `${anexo.nome_arquivo} — ${ROTULO_TIPO_ANEXO[anexo.tipo_documento]}`)
       }
-      if (aplicar) aplicarRevisao(revisao)
+      if (aplicar) {
+        const existente = aplicarRevisao(revisao)
+        setMsg(
+          existente
+            ? `Anexo guardado. Imóvel já cadastrado ("${String(existente.titulo)}") — não foi duplicado; o contrato já está com ele escolhido na aba Contratos. Confira e salve.`
+            : 'Anexo guardado e dados aplicados aos formulários. Confira e salve o imóvel na aba Imóveis; depois escolha o imóvel no contrato e salve.',
+        )
+      } else {
+        setMsg('Anexo guardado na pasta da inquilina.')
+      }
+      setRevisao(null)
+      setRevisaoOrigem(null)
+      setAnexoArquivo(null)
+      carregarAnexos()
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    }
+  }
+
+  /** Cadastra sozinho a partir da leitura: reutiliza o imóvel se já
+   *  existir (nunca duplica), cria o contrato com o tipo detectado e
+   *  guarda o anexo vinculado a ele. O contrato nasce DESLIGADO
+   *  ("aguardando chaves"). Se faltar dado obrigatório, não inventa:
+   *  avisa o que falta e orienta a usar a opção manual. */
+  async function cadastrarAutomaticamente() {
+    if (!revisao || !revisaoOrigem) return
+    const tipoDoc = revisao.leituras[0]?.tipo
+    if (tipoDoc !== 'locacao' && tipoDoc !== 'administracao' && tipoDoc !== 'intermediacao') {
+      return setErro('Este documento não é um contrato — não dá para cadastrar automaticamente. Use "Salvar só o anexo" ou "Salvar anexo e aplicar aos formulários".')
+    }
+    limparMensagens()
+    const im = revisao.imovel
+    const ct = revisao.contrato
+    const faltando: string[] = []
+    if (!ct.inquilino_nome.valor) faltando.push('nome da inquilina')
+    if (!ct.locador_nome.valor) faltando.push('nome do proprietário')
+    if (!ct.inicio.valor || !ct.fim.valor) faltando.push('início e fim do contrato')
+    if (!(ct.aluguel.valor && ct.aluguel.valor > 0)) faltando.push('valor do aluguel')
+    if (faltando.length > 0) {
+      return setErro(`Falta(m): ${faltando.join(', ')}. Não dá para cadastrar sozinho — use "Salvar anexo e aplicar aos formulários" e complete à mão. Nada foi salvo.`)
+    }
+    try {
+      // (a) Imóvel: reutilizar se já existe, senão criar.
+      const existente = encontrarImovelExistente(im)
+      let imovelId: number
+      let reutilizou = false
+      if (existente) {
+        imovelId = Number(existente.id)
+        reutilizou = true
+      } else {
+        if (!im.titulo.valor || !im.endereco.valor) {
+          return setErro('Falta o título ou o endereço do imóvel. Não dá para cadastrar sozinho — use "Salvar anexo e aplicar aos formulários" e complete à mão. Nada foi salvo.')
+        }
+        const tiposImovelValidos = ['apartamento', 'kitnet', 'casa', 'sobrado', 'cobertura', 'comercial', 'galpao', 'terreno']
+        const { data: imovelCriado, error: erroImovel } = await supabase.from('imoveis').insert({
+          titulo: im.titulo.valor,
+          tipo: tiposImovelValidos.includes(String(im.tipo.valor ?? '')) ? String(im.tipo.valor) : 'apartamento',
+          endereco: im.endereco.valor,
+          bairro: im.bairro.valor || null,
+          cidade: im.cidade.valor || 'Jundiaí',
+          proprietario_nome: im.proprietario_nome.valor || ct.locador_nome.valor,
+          aluguel: im.aluguel.valor ?? ct.aluguel.valor ?? 0,
+          condominio: im.condominio.valor ?? 0,
+          iptu_mensal: im.iptu_mensal.valor ?? 0,
+          iptu_parcela_a_confirmar: true,
+          area_privativa: im.area_privativa.valor && im.area_privativa.valor > 0 ? im.area_privativa.valor : null,
+          vagas_garagem: im.vagas_garagem.valor ?? 0,
+          quartos: null,
+          matricula: im.matricula.valor || null,
+          observacao: `Criado automaticamente da leitura do PDF em ${hojeISO()} — confira os dados.`,
+          status: 'vago',
+        }).select('id').single()
+        if (erroImovel || !imovelCriado) return setErro(erroAmigavel(erroImovel, 'Não consegui criar o imóvel.'))
+        imovelId = Number((imovelCriado as { id?: number }).id)
+      }
+      // (b) Contrato com o tipo detectado, nascendo desligado.
+      const novo: NovoContrato = {
+        ...CONTRATO_VAZIO,
+        imovel_id: String(imovelId),
+        tipo: tipoDoc,
+        ativo: false,
+        inquilino_nome: ct.inquilino_nome.valor ?? '',
+        inquilino_email: '',
+        inquilino_contato: '',
+        locador_nome: ct.locador_nome.valor ?? '',
+        inicio: ct.inicio.valor ?? '',
+        fim: ct.fim.valor ?? '',
+        dia_vencimento: ct.dia_vencimento.valor ?? 12,
+        aluguel: ct.aluguel.valor ?? 0,
+        indice: ct.indice.valor ?? 'ipca',
+        garantia: ct.garantia.valor ?? 'caucao',
+        caucao_valor: ct.caucao_valor.valor ?? 0,
+        taxa_admin_pct: ct.taxa_admin_pct.valor ?? 10,
+        taxa_a_partir_do_aluguel: ct.taxa_a_partir_do_aluguel.valor ?? 2,
+        lembretes_ativos: false,
+        observacao: `Criado automaticamente da leitura do PDF em ${hojeISO()} — confira os dados.`,
+      }
+      const resultado = await inserirContrato(novo)
+      if (typeof resultado === 'string') {
+        // Se o imóvel foi criado agora e o contrato falhou, ele fica
+        // cadastrado; o contrato pode ser criado à mão na aba Contratos.
+        return setErro(`${resultado} O imóvel ${reutilizou ? 'já estava cadastrado' : 'foi criado'}; crie o contrato à mão na aba Contratos.`)
+      }
+      const imovelEscolhido = imoveis.find((i) => Number(i.id) === imovelId)
+      await registrarAuditoria('criar', 'contratos', resultado.id, `Automático — ${rotuloTipoContrato(tipoDoc)} — ${ct.inquilino_nome.valor} — ${String(imovelEscolhido?.titulo ?? '')} — aguardando chaves`)
+      // (c) Anexo: guardar e vincular ao contrato criado.
+      let anexo = revisaoOrigem.anexo
+      if (!anexo) {
+        if (!revisaoOrigem.arquivo) return setErro('O contrato foi criado, mas o arquivo não está mais disponível para guardar o anexo. Escolha o PDF de novo na aba Anexos.')
+        anexo = await enviarAnexo({
+          arquivo: revisaoOrigem.arquivo,
+          tipo: tipoDoc,
+          inquilino_nome: anexoInquilino.trim() || ct.inquilino_nome.valor || 'Sem inquilina',
+          contrato_id: resultado.id,
+        })
+        await registrarAuditoria('criar', 'anexos_contrato', anexo.id, `${anexo.nome_arquivo} — ${ROTULO_TIPO_ANEXO[anexo.tipo_documento]}`)
+      } else if (!anexo.contrato_id) {
+        await vincularAnexoContrato(anexo.id, resultado.id)
+      }
       setRevisao(null)
       setRevisaoOrigem(null)
       setAnexoArquivo(null)
       setMsg(
-        aplicar
-          ? 'Anexo guardado e dados aplicados aos formulários. Confira e salve o imóvel na aba Imóveis; depois escolha o imóvel no contrato e salve.'
-          : 'Anexo guardado na pasta da inquilina.',
+        `Pronto! ${reutilizou ? `Imóvel "${String(imovelEscolhido?.titulo ?? '')}" reutilizado (sem duplicar)` : 'Imóvel criado'} + contrato de ${rotuloTipoContrato(tipoDoc).toLowerCase()} cadastrado como "aguardando chaves" (desligado) + anexo guardado e vinculado. Ligue o contrato na entrega das chaves, no interruptor da lista de contratos.`,
       )
+      carregar()
       carregarAnexos()
     } catch (err) {
       setErro(erroAnexoAmigavel(err))
@@ -1449,9 +1742,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [alternandoGeral, setAlternandoGeral] = useState(false)
 
   // Contratos com lembretes ligados mas sem e-mail: o lembrete fica
-  // como "ignorado" no histórico — avisar antes, não depois.
+  // como "ignorado" no histórico — avisar antes, não depois. Só locação
+  // tem lembrete; administração e intermediação não entram aqui.
   const contratosSemEmail = contratos.filter(
-    (c) => c.lembretes_ativos === true && !String(c.inquilino_email ?? '').trim(),
+    (c) => ehLocacao(c) && c.lembretes_ativos === true && !String(c.inquilino_email ?? '').trim(),
   )
 
   // Prévia: uma cobrança pendente real; sem nenhuma, dados de exemplo.
@@ -1666,8 +1960,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     .filter((c) => ['pago', 'recebido', 'baixado'].includes(String(c.status)))
     .reduce((s, c) => s + Number(c.valor), 0)
   const contratosAtivos = contratos.filter((c) => c.status === 'ativo')
+  // Só a locação entra em cobrança, taxa, reajuste, demonstrativo,
+  // demandas e consumo. Administração e intermediação são documentais.
+  const contratosLocacaoAtivos = contratosAtivos.filter(ehLocacao)
+  // Na revisão da leitura: o imóvel lido já existe? Mostra antes dos botões.
+  const imovelExistenteRevisao = revisao ? encontrarImovelExistente(revisao.imovel) : undefined
   // Taxa do mês: 10% só dos contratos que já receberam o 2º aluguel (regra por contrato).
-  const taxaMes = contratosAtivos.reduce(
+  const taxaMes = contratosLocacaoAtivos.reduce(
     (s, c) => s + taxaAdministracao(Number(c.aluguel), Number(c.alugueis_recebidos ?? 0), Number(c.taxa_a_partir_do_aluguel ?? 2), Number(c.taxa_admin_pct ?? 10)).taxa,
     0,
   )
@@ -1701,7 +2000,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const inadimplencia = cobrancas.filter((c) => c.status === 'pendente' && String(c.vencimento) < hoje)
   const em90Dias = somarDias(hoje, 90)
   const contratosVencendo = contratos.filter(
-    (c) => String(c.fim) >= hoje && String(c.fim) <= em90Dias,
+    (c) => ehLocacao(c) && String(c.fim) >= hoje && String(c.fim) <= em90Dias,
   )
   // Previsto × Recebido por competência (últimas 6 com dados) — só mostra o gráfico com dados.
   const competencias = [...new Set(cobrancas.map((c) => String(c.competencia)))].sort().slice(-6)
@@ -1748,7 +2047,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           {imoveis.length > 0 && contratos.length === 0 && (
             <p className="proximo-passo">Próximo passo: cadastre o contrato do imóvel na aba Contratos.</p>
           )}
-          {contratosAtivos.length > 0 && cobrancas.filter((c) => c.status === 'pendente').length === 0 && (
+          {contratosLocacaoAtivos.length > 0 && cobrancas.filter((c) => c.status === 'pendente').length === 0 && (
             <p className="proximo-passo">Próximo passo: gere as cobranças do mês na aba Financeiro.</p>
           )}
           {cobrancas.some((c) => c.status === 'pendente') && (
@@ -1849,7 +2148,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         <section>
           <h2 className="page-title">Imóveis</h2>
           <p className="muted">Cadastre cada imóvel com o tipo certo — apartamento, casa, galpão, terreno… Depois do imóvel, o próximo passo é o contrato, na aba Contratos.</p>
-          <Tabela linhas={imoveis} colunas={['id', 'titulo', 'tipo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'area_privativa', 'status']} vazio="Nenhum imóvel cadastrado. Use o formulário abaixo para cadastrar o primeiro." />
+          <Tabela linhas={imoveis} colunas={['id', 'titulo', 'tipo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'area_privativa', 'ativo', 'status']} vazio="Nenhum imóvel cadastrado. Use o formulário abaixo para cadastrar o primeiro."
+            acoes={(i) => (
+              <label className="check" title={i.ativo !== false ? 'Desligar: o imóvel fica marcado como inativo' : 'Ligar: o imóvel volta a ativo'}>
+                <input type="checkbox" checked={i.ativo !== false} onChange={() => void alternarAtivoImovel(i)} /> Ativo
+              </label>
+            )}
+          />
           <h3>Cadastrar imóvel</h3>
           <form onSubmit={salvarImovel} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
             <label>Tipo do imóvel
@@ -1881,11 +2186,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="muted">O contrato liga o imóvel à inquilina e ao proprietário. O código do portal é criado sozinho no cadastro — é com ele que a inquilina entra no Portal.</p>
           <Tabela
             linhas={contratos}
-            colunas={['id', 'inquilino_nome', 'locador_nome', 'inicio', 'fim', 'dia_vencimento', 'aluguel', 'taxa_a_partir_do_aluguel', 'codigo_portal', 'status']}
+            colunas={['id', 'tipo', 'inquilino_nome', 'locador_nome', 'inicio', 'fim', 'dia_vencimento', 'aluguel', 'taxa_a_partir_do_aluguel', 'codigo_portal', 'status']}
             vazio="Nenhum contrato. Cadastre o primeiro no formulário abaixo."
             acoes={(c) => (
               <>
-                <button className="btn-sm" onClick={() => void abrirPreview(c)}>Ver como inquilina</button>
+                {ehLocacao(c) && c.status === 'ativo' && <button className="btn-sm" onClick={() => void abrirPreview(c)}>Ver como inquilina</button>}
+                {c.status !== 'encerrado' && (
+                  <label className="check" title={c.status === 'ativo' ? 'Desligar: volta para aguardando chaves' : 'Ligar na entrega das chaves'}>
+                    <input type="checkbox" checked={c.status === 'ativo'} onChange={() => void alternarAtivoContrato(c)} /> Ativo
+                  </label>
+                )}
                 <button className="btn-sm" onClick={() => prepararRenovacao(c)}>Renovar</button>
                 {c.status === 'ativo' && <button className="btn-sm btn-danger" onClick={() => abrirEncerramento(c)}>Encerrar</button>}
               </>
@@ -1947,6 +2257,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)} — {rotuloTipoImovel(i.tipo)} — {formatarReais(Number(i.aluguel))}</option>)}
               </select>
             </label>
+            <label>Tipo de contrato
+              <select value={novoContrato.tipo} onChange={(e) => setNovoContrato({ ...novoContrato, tipo: e.target.value as TipoContrato })}>
+                {TIPOS_CONTRATO.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
+              </select>
+            </label>
+            <p className="muted">Um imóvel pode ter os 3 ao mesmo tempo: locação, administração e intermediação. Só a locação gera cobranças, lembretes e código do Portal; administração e intermediação são só documentos.</p>
+            <label className="check"><input type="checkbox" checked={novoContrato.ativo} onChange={(e) => setNovoContrato({ ...novoContrato, ativo: e.target.checked })} /> Ativo — ligue na entrega das chaves</label>
+            <p className="muted">Desligado, o contrato nasce como "aguardando chaves": não gera cobranças nem lembretes. Ligue aqui (ou no interruptor da lista) no dia das chaves.</p>
             <label>Inquilina (nome completo) <input required placeholder="Nome da inquilina" value={novoContrato.inquilino_nome} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_nome: e.target.value })} /></label>
             <label>E-mail da inquilina <input type="email" placeholder="Para os lembretes de vencimento" value={novoContrato.inquilino_email} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_email: e.target.value })} /></label>
             <label>Contato da inquilina <input placeholder="Telefone / WhatsApp" value={novoContrato.inquilino_contato} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_contato: e.target.value })} /></label>
@@ -1983,7 +2301,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Contrato
               <select value={reajusteContratoId} onChange={(e) => setReajusteContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
-                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)} — {formatarReais(Number(c.aluguel))}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)} — {formatarReais(Number(c.aluguel))}</option>)}
               </select>
             </label>
             <label>IPCA acumulado (%) <input type="number" min={0} step="0.01" value={reajusteIpca || ''} onChange={(e) => setReajusteIpca(Number(e.target.value) || 0)} /></label>
@@ -2010,9 +2328,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <option value="locacao">Locação</option>
                 <option value="administracao">Administração</option>
                 <option value="intermediacao">Intermediação</option>
+                <option value="termo">Termo</option>
                 <option value="outro">Outro</option>
               </select>
             </label>
+            {anexoTipo === 'termo' && <p className="muted">Termos (ex.: termo de ciência da moradora, termo do armário) ficam na pasta da inquilina. Vincule de preferência ao contrato de locação.</p>}
             <label>Inquilina (nome completo — é a pasta onde o arquivo fica)
               <input required placeholder="Ex.: Suelyn Damaceno da Silva" value={anexoInquilino} onChange={(e) => setAnexoInquilino(e.target.value)} list="lista-inquilinas" />
               <datalist id="lista-inquilinas">
@@ -2022,7 +2342,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Vincular ao contrato (opcional)
               <select value={anexoContratoId} onChange={(e) => { setAnexoContratoId(e.target.value); const ct = contratos.find((c) => String(c.id) === e.target.value); if (ct) setAnexoInquilino(String(ct.inquilino_nome)) }}>
                 <option value="">Sem vínculo (ainda)</option>
-                {contratos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {[...contratos].sort((a, b) => (ehLocacao(a) ? 0 : 1) - (ehLocacao(b) ? 0 : 1)).map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {rotuloTipoContrato(tipoContrato(c))} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>Arquivo PDF <input type="file" accept="application/pdf,.pdf" onChange={(e) => setAnexoArquivo(e.target.files?.[0] ?? null)} /></label>
@@ -2032,6 +2352,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div className="painel">
               <h3>Revisão da leitura — {revisaoOrigem.nome}</h3>
               <p className="muted">Documentos lidos: {revisao.leituras.map((l) => rotuloTipoDocumento(l.tipo)).join(', ')}.</p>
+              {imovelExistenteRevisao ? (
+                <p className="aviso">Imóvel já cadastrado: <strong>{String(imovelExistenteRevisao.titulo)}</strong> — será reutilizado, sem duplicar.</p>
+              ) : (
+                <p className="muted">Imóvel ainda não cadastrado: será criado com os dados lidos.</p>
+              )}
               <ul className="section-list">
                 {validarDados(revisao).map((v, i) => (
                   <li key={i}>{v.nivel === 'ok' ? '✓' : v.nivel === 'aviso' ? '⚠' : '✕'} {v.texto}</li>
@@ -2053,10 +2378,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </div>
               <p className="muted">A intermediação é só conferência — a comissão não é salva no sistema (não há cadastro de comissão).</p>
               <div className="acao-linha">
-                <button className="btn-gold" onClick={() => void salvarAnexoRevisao(true)}>Salvar anexo e aplicar aos formulários</button>
+                {(revisao.leituras[0]?.tipo === 'locacao' || revisao.leituras[0]?.tipo === 'administracao' || revisao.leituras[0]?.tipo === 'intermediacao') ? (
+                  <button className="btn-gold" onClick={() => void cadastrarAutomaticamente()}>Cadastrar automaticamente</button>
+                ) : (
+                  <span className="muted">Este documento não é um contrato — o cadastro automático não se aplica aqui.</span>
+                )}
+                <button onClick={() => void salvarAnexoRevisao(true)}>Salvar anexo e aplicar aos formulários</button>
                 <button onClick={() => void salvarAnexoRevisao(false)}>Salvar só o anexo</button>
                 <button onClick={() => { setRevisao(null); setRevisaoOrigem(null) }}>Descartar</button>
               </div>
+              <p className="muted">Cadastrar automaticamente cria o imóvel (ou reutiliza o que já existe) e o contrato com o tipo detectado, e guarda o anexo vinculado. O contrato nasce desligado ("aguardando chaves") — ligue na entrega das chaves. Se preferir conferir e digitar, use "aplicar aos formulários": a escolha é sempre sua.</p>
             </div>
           )}
           <h3>Pastas das inquilinas</h3>
@@ -2170,7 +2501,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Contrato
               <select value={avulsa.contrato_id} onChange={(e) => setAvulsa({ ...avulsa, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
-                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>Tipo
@@ -2193,7 +2524,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Contrato
               <select value={demoContratoId} onChange={(e) => setDemoContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
-                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>Mês <input type="month" value={demoCompetencia} onChange={(e) => setDemoCompetencia(e.target.value)} /></label>
@@ -2331,7 +2662,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Contrato
               <select required value={novaDemanda.contrato_id} onChange={(e) => setNovaDemanda({ ...novaDemanda, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
-                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>Tipo
@@ -2377,7 +2708,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Contrato
               <select required value={novaConta.contrato_id} onChange={(e) => setNovaConta({ ...novaConta, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
-                {contratosAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>Tipo
@@ -2507,7 +2838,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               Vincular contrato (locador/inquilino)
               <select value={novoConvite.contrato_id} onChange={(e) => setNovoConvite({ ...novoConvite, contrato_id: e.target.value })}>
                 <option value="">Sem vínculo</option>
-                {contratos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
+                {contratosLocacaoAtivos.map((c) => <option key={c.id as number} value={String(c.id)}>Contrato {String(c.id)} — {String(c.inquilino_nome)}</option>)}
               </select>
             </label>
             <label>
