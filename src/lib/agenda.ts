@@ -22,6 +22,7 @@ export type CategoriaEvento =
   | 'laudo'
   | 'contrato'
   | 'chamado'
+  | 'seguro'
   | 'lembrete'
   | 'tarefa'
 
@@ -66,6 +67,7 @@ export const CATEGORIAS: { valor: CategoriaEvento; rotulo: string; descricao: st
   { valor: 'laudo', rotulo: 'Laudo', descricao: 'Prazo de contestação do laudo de vistoria (5 dias corridos).' },
   { valor: 'contrato', rotulo: 'Contrato', descricao: 'Reajuste anual, aviso de 30 dias e fim da vigência.' },
   { valor: 'chamado', rotulo: 'Chamado', descricao: 'Demandas abertas de inquilinos e proprietários.' },
+  { valor: 'seguro', rotulo: 'Seguro', descricao: 'Renovação da apólice de seguro (incêndio) — 30 dias antes, 7 dias antes e no dia.' },
   { valor: 'lembrete', rotulo: 'Lembrete de e-mail', descricao: 'Dias em que o lembrete de pagamento é enviado (antes, no dia, depois).' },
   { valor: 'tarefa', rotulo: 'Tarefa manual', descricao: 'Tarefas que o Lucas cria na própria agenda.' },
 ]
@@ -148,6 +150,7 @@ export interface DadosAgenda {
   cobrancas: Row[]
   chamados: Row[]
   boletos: Row[]
+  seguros: Row[]
   configLembretes: Row | null
 }
 
@@ -171,7 +174,7 @@ function tituloImovel(contrato: Row, imoveis: Row[]): string {
  */
 export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim: string): EventoAgenda[] {
   const eventos: EventoAgenda[] = []
-  const { imoveis, contratos, cobrancas, chamados, boletos, configLembretes } = dados
+  const { imoveis, contratos, cobrancas, chamados, boletos, seguros, configLembretes } = dados
   // Só a locação gera eventos. Contrato "aguardando chaves" também entra,
   // mas só para o evento de entrega das chaves — o resto (laudo, reajuste,
   // fim e ciclo mensal) só vale depois que as chaves forem entregues.
@@ -561,6 +564,79 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
       contratoId: contrato ? Number(contrato.id) : undefined,
       aba: 'Chamados',
     })
+  }
+
+  // ---------------------------------------------------------- seguros
+  // Renovação da apólice: 30 dias antes (preparar), 7 dias antes
+  // (urgência) e no dia (renovar ou trocar de seguradora).
+  for (const seguro of seguros) {
+    const renovacao = String(seguro.data_renovacao ?? '').slice(0, 10)
+    if (!renovacao) continue
+    const contrato = contratos.find((c) => Number(c.id) === Number(seguro.contrato_id))
+    const imovel = seguro.imovel_id
+      ? imoveis.find((i) => Number(i.id) === Number(seguro.imovel_id))
+      : contrato
+        ? imoveis.find((i) => Number(i.id) === Number(contrato.imovel_id))
+        : undefined
+    const imovelTitulo = imovel ? String(imovel.titulo ?? '') : 'Imóvel'
+    const base = {
+      imovelTitulo,
+      inquilinoNome: contrato ? String(contrato.inquilino_nome ?? '') : undefined,
+      origem: 'automatico' as const,
+      vinculo: {
+        tipo: (seguro.imovel_id ? 'imovel' : 'contrato') as 'imovel' | 'contrato',
+        id: Number(seguro.imovel_id ?? seguro.contrato_id ?? 0),
+      },
+      contratoId: contrato ? Number(contrato.id) : undefined,
+      aba: 'Seguros',
+    }
+    const detalhes = `${imovelTitulo} • ${String(seguro.seguradora)} — apólice ${String(seguro.numero_apolice)} • prêmio ${formatarReais(Number(seguro.premio ?? 0))}`
+    const avisos: { dias: number; prioridade: PrioridadeEvento; titulo: string; passos: string[] }[] = [
+      {
+        dias: -30,
+        prioridade: 'media',
+        titulo: `Renovação do seguro em 30 dias — ${imovelTitulo}`,
+        passos: [
+          `Avise o proprietário que a apólice ${String(seguro.numero_apolice)} (${String(seguro.seguradora)}) vence em ${formatarData(renovacao)}.`,
+          'Peça cotações de renovação (mesma seguradora e, se valer a pena, outras).',
+          'Confira se a cobertura continua a mesma (incêndio, raio e explosão) e se o valor do prêmio mudou.',
+        ],
+      },
+      {
+        dias: -7,
+        prioridade: 'alta',
+        titulo: `Renovação do seguro em 7 dias — ${imovelTitulo}`,
+        passos: [
+          `Falta 1 semana para vencer a apólice ${String(seguro.numero_apolice)} (${String(seguro.seguradora)}).`,
+          'Confirme com o proprietário qual proposta foi aceita e se o pagamento já foi feito.',
+          'Sem renovação, o imóvel fica sem cobertura — não deixe passar do vencimento.',
+        ],
+      },
+      {
+        dias: 0,
+        prioridade: 'urgente',
+        titulo: `Renovar o seguro hoje — ${imovelTitulo}`,
+        passos: [
+          `A apólice ${String(seguro.numero_apolice)} (${String(seguro.seguradora)}) vence hoje.`,
+          'Confira se a renovação foi paga e se a nova apólice chegou.',
+          'Guarde a apólice nova na aba Seguros (editar a apólice e anexar o PDF) para o próximo lembrete já nascer certo.',
+        ],
+      },
+    ]
+    for (const aviso of avisos) {
+      const data = somarDias(renovacao, aviso.dias)
+      if (!dentro(data, inicio, fim)) continue
+      eventos.push({
+        ...base,
+        id: `seguro-${Number(seguro.id)}-renovacao${aviso.dias === 0 ? '' : `${aviso.dias}d`}`,
+        data,
+        titulo: aviso.titulo,
+        categoria: 'seguro',
+        prioridade: aviso.prioridade,
+        detalhes,
+        passos: aviso.passos,
+      })
+    }
   }
 
   // ---------------------------------------------------------- lembretes
