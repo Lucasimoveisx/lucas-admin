@@ -11,7 +11,15 @@ if (!url || !anonKey) {
   )
 }
 
-export const supabase = createClient(url ?? '', anonKey ?? '')
+export const supabase = createClient(url ?? '', anonKey ?? '', {
+  auth: {
+    // Sem o lock de autenticação do navegador: no Safari (iPhone) ele
+    // pode travar e o getSession() nunca responde, deixando a tela
+    // presa em "Carregando...". Aqui é um app pequeno (Lucas e Alice),
+    // então dispensar o lock não traz problema.
+    lock: async (_nome, _timeout, fn) => await fn(),
+  },
+})
 
 export const isSupabaseConfigured = Boolean(url && anonKey)
 
