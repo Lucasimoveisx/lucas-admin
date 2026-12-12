@@ -82,7 +82,49 @@ const ROTULO_CURTO: Record<string, string> = {
   'Notificações': 'Avisos',
 }
 
-// Rótulos em português das colunas das tabelas (nunca o nome técnico do banco).
+// Setores da página principal: cartões pequenos de atalho (3 por linha
+// no desktop, 2 no celular), no estilo da referência aprovada por
+// Lucas, mantendo verde/dourado. Ícones são SVG próprios (sem lib).
+type Aba = (typeof ABAS)[number]
+const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: string; icone: string; cor: number }[] }[] = [
+  {
+    titulo: 'Operação',
+    itens: [
+      { aba: 'Agenda', titulo: 'Agenda', descricao: 'Hoje, atrasos e próximos passos', cor: 1, icone: 'M5 3v3M19 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z' },
+      { aba: 'Contratos', titulo: 'Contratos', descricao: 'Locação, administração e intermediação', cor: 2, icone: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5' },
+      { aba: 'Imóveis', titulo: 'Imóveis', descricao: 'Carteira e disponibilidade', cor: 3, icone: 'M4 11l8-7 8 7M6 9v11h12V9M10 20v-6h4v6' },
+      { aba: 'Chamados', titulo: 'Chamados', descricao: 'Manutenção e responsabilidades', cor: 4, icone: 'M12 3l10 18H2zM12 10v5M12 18h.01' },
+      { aba: 'Demandas', titulo: 'Demandas', descricao: 'Pedidos e acompanhamentos', cor: 5, icone: 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11' },
+    ],
+  },
+  {
+    titulo: 'Financeiro',
+    itens: [
+      { aba: 'Financeiro', titulo: 'Financeiro', descricao: 'Cobranças, baixas e demonstrativos', cor: 3, icone: 'M4 7h16v12H4zM4 7a2 2 0 0 1 2-2h12v4M16 14h.01' },
+      { aba: 'Boletos & Pix', titulo: 'Boletos & Pix', descricao: 'Pix, QR Code e envios', cor: 1, icone: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 14v.01M14 20h.01M20 20v.01' },
+      { aba: 'Documentos & Relatórios', titulo: 'Documentos', descricao: 'Contas, comprovantes e relatórios', cor: 6, icone: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
+      { aba: 'Seguros', titulo: 'Seguros', descricao: 'Apólices e renovações', cor: 2, icone: 'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4' },
+    ],
+  },
+  {
+    titulo: 'Pessoas',
+    itens: [
+      { aba: 'Contatos', titulo: 'Contatos', descricao: 'Condomínio, portaria e prestadores', cor: 5, icone: 'M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM3 21v-1a6 6 0 0 1 6-6h1M16 4a4 4 0 0 1 0 7M21 21v-1a6 6 0 0 0-3-5.2' },
+      { aba: 'Gerenciador de acessos', titulo: 'Acessos', descricao: 'Convites e permissões', cor: 4, icone: 'M15 10a5 5 0 1 0 3.6 7.6L21 20v-3h-3v-3h-2.4A5 5 0 0 0 15 10ZM7 10h.01' },
+    ],
+  },
+  {
+    titulo: 'Sistema',
+    itens: [
+      { aba: 'Anexos', titulo: 'Anexos', descricao: 'Contratos e termos em PDF', cor: 6, icone: 'M20 12l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L12 4.4a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.8 1.8 0 0 1-2.6-2.6l7.4-7.4' },
+      { aba: 'Notificações', titulo: 'Notificações', descricao: 'Avisos de novos chamados', cor: 4, icone: 'M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7M10 20a2.2 2.2 0 0 0 4 0' },
+      { aba: 'Lembretes', titulo: 'Lembretes', descricao: 'E-mails e mensagens de cobrança', cor: 1, icone: 'M4 6h16v12H4zM4 7l8 6 8-6' },
+      { aba: 'Consumo', titulo: 'Consumo', descricao: 'Água, luz, gás e rateios', cor: 3, icone: 'M13 2L4 14h6l-1 8 9-12h-6z' },
+      { aba: 'Backup & Segurança', titulo: 'Backup', descricao: 'Cópia e segurança dos dados', cor: 2, icone: 'M12 3c5 0 8 1.3 8 3s-3 3-8 3-8-1.3-8-3 3-3 8-3ZM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3' },
+      { aba: 'Auditoria', titulo: 'Auditoria', descricao: 'Histórico de ações no sistema', cor: 5, icone: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4' },
+    ],
+  },
+]
 const ROTULO_COLUNA: Record<string, string> = {
   id: '#',
   titulo: 'Imóvel',
@@ -2119,6 +2161,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
     .slice(0, 5)
   const inadimplencia = cobrancas.filter((c) => c.status === 'pendente' && String(c.vencimento) < hoje)
+  // Cartões de resumo da página principal (versão leve por setor).
+  const alugueisMes = contratosLocacaoAtivos.reduce((s, c) => s + Number(c.aluguel ?? 0), 0)
+  const vencimentosFuturos = cobrancas
+    .filter((c) => c.status === 'pendente' && String(c.vencimento) >= hoje)
+    .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
   const em90Dias = somarDias(hoje, 90)
   const contratosVencendo = contratos.filter(
     (c) => ehLocacao(c) && String(c.fim) >= hoje && String(c.fim) <= em90Dias,
@@ -2185,24 +2232,44 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Boletos & Pix e envie à inquilina.</p>
           )}
           <div className="kpi-grid">
+            <div className="kpi"><p className="kpi-label">Aluguéis do mês</p><p className="kpi-value">{formatarReais(alugueisMes)}</p><p className="kpi-sub">{contratosLocacaoAtivos.length} contrato(s) de locação ativo(s)</p></div>
             <div className="kpi"><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></div>
-            <div className="kpi"><p className="kpi-label">Recebido</p><p className="kpi-value">{formatarReais(totalRecebido)}</p><p className="kpi-sub">Cobranças pagas / baixadas</p></div>
-            <div className="kpi"><p className="kpi-label">Imóveis</p><p className="kpi-value">{imoveis.length}</p><p className="kpi-sub">{imoveis.filter((i) => i.status === 'alugado').length} alugado(s)</p></div>
-            <div className="kpi"><p className="kpi-label">Sua taxa do mês</p><p className="kpi-value">{formatarReais(taxaMes)}</p><p className="kpi-sub">10% — só dos contratos a partir do 2º aluguel recebido</p></div>
+            <div className="kpi"><p className="kpi-label">Chamados abertos</p><p className="kpi-value">{chamadosAbertos.length}</p><p className="kpi-sub">Aguardando andamento</p></div>
+            <div className="kpi"><p className="kpi-label">Próximos vencimentos</p><p className="kpi-value">{vencimentosFuturos.length}</p><p className="kpi-sub">{vencimentosFuturos.length > 0 ? `Próximo em ${formatarData(vencimentosFuturos[0].vencimento)}` : 'Nenhum vencimento próximo'}</p></div>
           </div>
+          <section className="card hoje-card">
+            <h3>Hoje na agenda</h3>
+            <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
+            <p><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
+          </section>
+          {SETORES.map((setor) => (
+            <section key={setor.titulo} className="setor" aria-label={`Setor ${setor.titulo}`}>
+              <h3 className="setor-titulo">{setor.titulo}</h3>
+              <div className="setor-grid">
+                {setor.itens.map((item) => (
+                  <button key={item.aba} type="button" className="setor-card" onClick={() => setAba(item.aba)}>
+                    <span className={`setor-icone setor-cor-${item.cor}`} aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={item.icone} /></svg>
+                    </span>
+                    <span className="setor-texto">
+                      <span className="setor-nome">{item.titulo}{contagemAbas[item.aba] > 0 && <span className={`setor-cont${item.aba === 'Agenda' ? ' setor-cont-alerta' : ''}`}>{contagemAbas[item.aba]}</span>}</span>
+                      <span className="setor-descricao">{item.descricao}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
           <div className="mini-grid">
-            <div className="mini-stat"><p className="mini-value">{imoveis.length}</p><p className="mini-label">Imóveis</p></div>
+            <div className="mini-stat"><p className="mini-value">{formatarReais(totalRecebido)}</p><p className="mini-label">Recebido (cobranças pagas / baixadas)</p></div>
+            <div className="mini-stat"><p className="mini-value">{formatarReais(taxaMes)}</p><p className="mini-label">Sua taxa do mês (só a partir do 2º aluguel)</p></div>
+            <div className="mini-stat"><p className="mini-value">{imoveis.length}</p><p className="mini-label">Imóveis ({imoveis.filter((i) => i.status === 'alugado').length} alugado(s))</p></div>
             <div className="mini-stat"><p className="mini-value">{contratosAtivos.length}</p><p className="mini-label">Contratos ativos</p></div>
             <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Chamados abertos</p></div>
             <div className="mini-stat"><p className="mini-value">{consumoPendente.length}</p><p className="mini-label">Contas de consumo pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{cobrancas.filter((c) => c.status === 'pendente').length}</p><p className="mini-label">Cobranças pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
           </div>
-          <section>
-            <h3>Hoje na agenda</h3>
-            <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
-            <p><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
-          </section>
           {grafico.length > 0 && (
             <section>
               <h3>Previsto × Recebido</h3>
