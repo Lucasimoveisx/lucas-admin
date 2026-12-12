@@ -16,15 +16,47 @@ export default function App() {
   const [semPerfil, setSemPerfil] = useState(false)
 
   useEffect(() => {
-    ;(async () => {
+    let ativo = true
+
+    async function sincronizarSessao() {
       const { data } = await supabase.auth.getSession()
+      if (!ativo) return
       if (data.session) {
         const { data: p } = await supabase.from('profiles').select('*').eq('id', data.session.user.id).single()
-        if (p) setPerfil(p as Profile)
-        else setSemPerfil(true)
+        if (!ativo) return
+        if (p) {
+          setPerfil(p as Profile)
+          setSemPerfil(false)
+        } else {
+          setPerfil(null)
+          setSemPerfil(true)
+        }
+      } else {
+        setPerfil(null)
+        setSemPerfil(false)
       }
-      setCarregando(false)
-    })()
+    }
+
+    void sincronizarSessao().finally(() => {
+      if (ativo) setCarregando(false)
+    })
+
+    // A sessão pode chegar depois do carregamento (ex.: troca do código PKCE
+    // do link de confirmação de e-mail). Sem escutar, o app não percebe a
+    // sessão nova e manda a pessoa para o login.
+    const { data: inscricao } = supabase.auth.onAuthStateChange((_evento, sessao) => {
+      if (!ativo) return
+      if (sessao) void sincronizarSessao()
+      else {
+        setPerfil(null)
+        setSemPerfil(false)
+      }
+    })
+
+    return () => {
+      ativo = false
+      inscricao.subscription.unsubscribe()
+    }
   }, [])
 
   async function sair() {
