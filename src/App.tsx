@@ -37,7 +37,15 @@ export default function App() {
       }
     }
 
-    void sincronizarSessao().finally(() => {
+    // Se a verificação da sessão demorar demais (ex.: lock de
+    // autenticação travado no Safari, internet lenta), não deixa a
+    // tela presa em "Carregando..." para sempre: depois de 8 segundos
+    // mostra o app (vai para o login) e, se a sessão chegar depois,
+    // o onAuthStateChange abaixo atualiza o perfil.
+    void Promise.race([
+      sincronizarSessao(),
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]).finally(() => {
       if (ativo) setCarregando(false)
     })
 
