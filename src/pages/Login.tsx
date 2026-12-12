@@ -80,7 +80,14 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
       return
     }
     const { data: perfil } = await supabase.from('profiles').select('*').eq('id', data.user.id).single()
-    if (!perfil || !perfil.ativo) {
+    if (!perfil) {
+      // Conta criada por convite, mas o cadastro ainda não foi concluído
+      // (ex.: confirmou o e-mail e ainda não resgatou o código). Mantém a
+      // sessão e manda concluir o cadastro.
+      navigate('/cadastro')
+      return
+    }
+    if (!perfil.ativo) {
       setErro('Acesso desativado. Fale com o responsável.')
       await supabase.auth.signOut()
       return
