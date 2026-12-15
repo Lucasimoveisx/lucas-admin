@@ -185,7 +185,12 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
   // ---------------------------------------------------------- contratos
   for (const contrato of contratosAtivos) {
     const cid = Number(contrato.id)
+    const imovelRow = imovelDe(contrato, imoveis)
     const imovel = tituloImovel(contrato, imoveis)
+    const mesesIptuImovel = Array.isArray(imovelRow?.iptu_meses)
+      ? (imovelRow.iptu_meses as unknown[]).map(Number).filter((m) => m >= 1 && m <= 12)
+      : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    const diaCondominio = Math.min(28, Math.max(1, Number(imovelRow?.condominio_dia_vencimento ?? 10)))
     const inquilino = String(contrato.inquilino_nome ?? '')
     const locador = String(contrato.locador_nome ?? '')
     const diaVenc = Number(contrato.dia_vencimento ?? 12)
@@ -326,9 +331,9 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
         // gerar competência desse mês nem demonstrativo dele. Ex.: Ap 307
         // começa 12/12/2026 e a 1ª cobrança é 12/01/2027.
         const primeiroMesParcial = ehPrimeiroMes && inicioContrato > dia1
-        // IPTU: só de fevereiro a novembro (10 parcelas). Janeiro e dezembro
-        // não têm parcela — não cobrar nesses meses.
-        const temIptu = m >= 2 && m <= 11
+        // IPTU nos meses configurados no imóvel. Sem configuração antiga,
+        // mantém fev–nov; no Ap 307 esse é o calendário correto.
+        const temIptu = mesesIptuImovel.includes(m) && Number(imovelRow?.iptu_mensal ?? 0) > 0
         const partes = ehPrimeiroMes
           ? 'aluguel (período completo)'
           : `aluguel + condomínio${temIptu ? ' + IPTU' : ' (sem IPTU neste mês)'}`
@@ -365,8 +370,29 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
             passos: [
               'Abra a aba Financeiro e gere as cobranças da competência.',
               `Confira o que entra neste mês: ${partes}.`,
-              'Confira o vencimento (dia 12) e o valor de cada item antes de salvar.',
+              `Confira o vencimento (dia ${diaVenc}) e o valor de cada item antes de salvar.`,
               'Depois de gerar, crie o Pix na aba Boletos & Pix.',
+            ],
+            aba: 'Financeiro',
+          })
+        }
+
+        // Vencimento do condomínio perante o condomínio (proprietário).
+        // A inquilina reembolsa a parte ordinária junto do aluguel.
+        const vencimentoCondominio = `${mes}-${String(diaCondominio).padStart(2, '0')}`
+        if (!primeiroMesParcial && Number(imovelRow?.condominio ?? 0) > 0 && dentro(vencimentoCondominio, inicio, fim)) {
+          eventos.push({
+            ...base,
+            id: `ciclo-${cid}-${mes}-condominio`,
+            data: vencimentoCondominio,
+            titulo: `Conferir boleto do condomínio — ${imovel}`,
+            categoria: 'demonstrativo',
+            prioridade: 'media',
+            detalhes: `${imovel} • condomínio vence dia ${diaCondominio} • responsável perante o condomínio: proprietário • reembolso da inquilina junto do aluguel dia ${diaVenc}`,
+            passos: [
+              'Confira se o boleto do condomínio foi pago pelo proprietário.',
+              'Guarde o demonstrativo para compor a cobrança/reembolso da inquilina.',
+              'Não transfira o condomínio para o nome da inquilina.',
             ],
             aba: 'Financeiro',
           })

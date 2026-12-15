@@ -5,7 +5,7 @@
 // usuário confirmar na revisão vão para o banco. PDF escaneado (foto)
 // não tem texto para ler — nesse caso a leitura avisa e nada é preenchido.
 
-export type TipoDocumento = 'locacao' | 'administracao' | 'intermediacao' | 'outro'
+export type TipoDocumento = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'outro'
 
 export interface CampoExtraido<T> {
   valor: T | null
@@ -74,7 +74,7 @@ export interface Validacao {
 }
 
 export interface LinhaRevisao {
-  secao: 'Imóvel' | 'Contrato' | 'Intermediação (só conferência)'
+  secao: 'Imóvel' | 'Contrato' | 'Intermediação'
   rotulo: string
   valor: string
   fonte: string | null
@@ -85,6 +85,7 @@ export function rotuloTipoDocumento(t: TipoDocumento): string {
   if (t === 'locacao') return 'Locação'
   if (t === 'administracao') return 'Administração'
   if (t === 'intermediacao') return 'Intermediação'
+  if (t === 'termo') return 'Termo'
   return 'Outro (modelo não reconhecido)'
 }
 
@@ -167,6 +168,7 @@ function acharMoeda(re: RegExp, texto: string): number | null {
 // ------------------------------------------------------------------ detecção
 
 function detectarTipo(texto: string): TipoDocumento {
+  if (/^termo\b|termo de (complementação|ciência|entrega|compromisso)/i.test(texto.slice(0, 1200))) return 'termo'
   if (/de administração imobiliária/i.test(texto)) return 'administracao'
   if (/de intermediação imobiliária/i.test(texto)) return 'intermediacao'
   if (/contrato de locação residencial/i.test(texto)) return 'locacao'
@@ -366,11 +368,18 @@ function escolher(
   const presentes = opcoes.filter((o) => o.valor !== null && o.valor !== undefined && o.valor !== '')
   if (presentes.length === 0) return { valor: null, fonte: null }
   const primeiro = presentes[0]
+  const equivalente = (a: unknown, b: unknown): boolean => {
+    const limpar = (v: unknown) => String(v)
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/\([^)]*\)/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ').trim()
+    const x = limpar(a); const y = limpar(b)
+    return x === y || x.includes(y) || y.includes(x)
+  }
   for (const outro of presentes.slice(1)) {
-    if (String(outro.valor) !== String(primeiro.valor)) {
-      divergencias.push(
-        `${rotulo}: ${primeiro.fonte ?? 'um documento'} diz ${String(primeiro.valor)}, e ${outro.fonte ?? 'outro documento'} diz ${String(outro.valor)} — usei o primeiro. Confira.`,
-      )
+    if (!equivalente(outro.valor, primeiro.valor)) {
+      const texto = `${rotulo}: ${primeiro.fonte ?? 'um documento'} diz ${String(primeiro.valor)}, e ${outro.fonte ?? 'outro documento'} diz ${String(outro.valor)} — usei o primeiro. Confira.`
+      if (!divergencias.includes(texto)) divergencias.push(texto)
     }
   }
   return primeiro
@@ -496,7 +505,7 @@ export function validarDados(d: DadosMesclados): Validacao[] {
   for (const div of d.divergencias) out.push({ nivel: 'erro', texto: div })
 
   if (d.intermediacao.comissao_valor.valor !== null) {
-    out.push({ nivel: 'ok', texto: `Intermediação lida para conferência: comissão única de ${formatarReaisSimples(d.intermediacao.comissao_valor.valor)} — não é salva no sistema (não há cadastro de comissão).` })
+    out.push({ nivel: 'ok', texto: `Intermediação detectada: comissão única de ${formatarReaisSimples(d.intermediacao.comissao_valor.valor)}. O contrato documental será criado; divisão/comissão detalhada deve ficar na observação do lote.` })
   }
 
   return out
@@ -549,9 +558,9 @@ export function linhasRevisao(d: DadosMesclados): LinhaRevisao[] {
     linha('Contrato', 'Valor da caução', valorReais(c.caucao_valor.valor), c.caucao_valor.fonte),
     linha('Contrato', 'Taxa de administração', c.taxa_admin_pct.valor === null ? '—' : `${c.taxa_admin_pct.valor}%`, c.taxa_admin_pct.fonte),
     linha('Contrato', 'Taxa a partir do aluguel nº', valorParaTexto(c.taxa_a_partir_do_aluguel.valor), c.taxa_a_partir_do_aluguel.fonte),
-    linha('Intermediação (só conferência)', 'Comissão única', valorReais(it.comissao_valor.valor), it.comissao_valor.fonte),
-    linha('Intermediação (só conferência)', 'Comissão vence em', it.comissao_vencimento.valor ? formatarDataBR(it.comissao_vencimento.valor) : '—', it.comissao_vencimento.fonte),
-    linha('Intermediação (só conferência)', 'Corretores', valorParaTexto(it.corretores.valor), it.corretores.fonte),
-    linha('Intermediação (só conferência)', 'Comissão de venda', it.comissao_venda_pct.valor === null ? '—' : `${it.comissao_venda_pct.valor}%`, it.comissao_venda_pct.fonte),
+    linha('Intermediação', 'Comissão única', valorReais(it.comissao_valor.valor), it.comissao_valor.fonte),
+    linha('Intermediação', 'Comissão vence em', it.comissao_vencimento.valor ? formatarDataBR(it.comissao_vencimento.valor) : '—', it.comissao_vencimento.fonte),
+    linha('Intermediação', 'Corretores', valorParaTexto(it.corretores.valor), it.corretores.fonte),
+    linha('Intermediação', 'Comissão de venda', it.comissao_venda_pct.valor === null ? '—' : `${it.comissao_venda_pct.valor}%`, it.comissao_venda_pct.fonte),
   ]
 }
