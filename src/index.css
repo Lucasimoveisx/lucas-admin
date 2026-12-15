@@ -1035,3 +1035,9 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .dash-item.concluido { background: rgba(25,185,138,.14); }
   .pendencia-item.atrasada { background: rgba(220,38,38,.16); }
 }
+
+/* Correção 15/12: busca da sidebar sem truncar placeholder. */
+@media (min-width: 1024px) {
+  .busca-global { width: 100%; max-width: none; flex: none; }
+  .busca-global input { font-size: 15px; padding-inline: 14px; }
+}
