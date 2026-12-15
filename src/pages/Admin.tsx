@@ -2510,6 +2510,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       .reduce((s, c) => s + Number(c.valor), 0),
   }))
   const maxGrafico = Math.max(1, ...grafico.flatMap((g) => [g.previsto, g.recebido]))
+  const imoveisAlugados = imoveis.filter((i) => i.status === 'alugado').length
+  const ocupacaoCarteira = imoveis.length ? Math.round((imoveisAlugados / imoveis.length) * 100) : 0
+  const proximosEventos = eventosAgendaPendentes.filter((e) => e.data >= hoje).slice(0, 5)
+  const atividadesRecentes = auditoria.slice(0, 5)
 
   return (
     <div className="app-shell">
@@ -2550,8 +2554,20 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       ) : (
       <>
       {aba === 'Visão Geral' && (
-        <div>
-          <h2 className="page-title">Mês de {mesNome}</h2>
+        <div className="dashboard">
+          <div className="dashboard-hero">
+            <div>
+              <p className="dashboard-eyebrow">Dashboard • {mesNome}</p>
+              <h2>Olá, <span>{perfil.nome}</span></h2>
+              <p>Sua operação de administração em um só lugar: agenda, carteira, contratos e financeiro.</p>
+            </div>
+            <div className="dashboard-actions">
+              <button type="button" onClick={() => setAba('Clientes')}>Buscar cliente ou imóvel</button>
+              <button type="button" className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
+            </div>
+          </div>
+          <div className="dashboard-layout">
+          <div className="dashboard-main">
           {imoveis.length > 0 && contratos.length === 0 && (
             <p className="proximo-passo">Próximo passo: cadastre o contrato do imóvel na aba Contratos.</p>
           )}
@@ -2567,11 +2583,31 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div className="kpi"><p className="kpi-label">Chamados abertos</p><p className="kpi-value">{chamadosAbertos.length}</p><p className="kpi-sub">Aguardando andamento</p></div>
             <div className="kpi"><p className="kpi-label">Próximos vencimentos</p><p className="kpi-value">{vencimentosFuturos.length}</p><p className="kpi-sub">{vencimentosFuturos.length > 0 ? `Próximo em ${formatarData(vencimentosFuturos[0].vencimento)}` : 'Nenhum vencimento próximo'}</p></div>
           </div>
-          <section className="card hoje-card">
-            <h3>Hoje na agenda</h3>
-            <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
-            <p><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
-          </section>
+          <div className="resumo-grid">
+            <section className="card resumo-card">
+              <h3>Resumo de tarefas</h3>
+              <p className="muted">O que pede sua atenção agora, sem inventar número: tudo vem da agenda e dos chamados reais.</p>
+              <div className="tarefa-grid">
+                <div className="tarefa-box tarefa-hoje"><strong>{agendaHoje}</strong><span>Hoje</span></div>
+                <div className="tarefa-box tarefa-atraso"><strong>{agendaAtrasadas}</strong><span>Atrasadas</span></div>
+                <div className="tarefa-box tarefa-chamado"><strong>{chamadosAbertos.length}</strong><span>Chamados abertos</span></div>
+              </div>
+              <p className="mt-12"><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
+            </section>
+            <section className="card resumo-card">
+              <h3>Carteira de imóveis</h3>
+              <div className="carteira-flex">
+                <div className="donut" style={{ '--ocupacao': `${ocupacaoCarteira}%` } as React.CSSProperties} aria-label={`${ocupacaoCarteira}% da carteira alugada`}>
+                  <div className="donut-centro"><strong>{imoveis.length}</strong><span>imóvel(is)</span></div>
+                </div>
+                <ul className="carteira-lista">
+                  <li><span className="ponto-cor" style={{ background: 'var(--cyan)' }} />{imoveisAlugados} alugado(s) • {ocupacaoCarteira}%</li>
+                  <li><span className="ponto-cor" style={{ background: '#dbe9ec' }} />{Math.max(0, imoveis.length - imoveisAlugados)} não alugado(s)</li>
+                  <li><span className="ponto-cor" style={{ background: '#f59e0b' }} />{contratosAtivos.length} contrato(s) ativo(s)</li>
+                </ul>
+              </div>
+            </section>
+          </div>
           {SETORES.map((setor) => (
             <section key={setor.titulo} className="setor" aria-label={`Setor ${setor.titulo}`}>
               <h3 className="setor-titulo">{setor.titulo}</h3>
@@ -2610,8 +2646,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
           </div>
           {grafico.length > 0 && (
-            <section>
-              <h3>Previsto × Recebido</h3>
+            <section className="accounting-card">
+              <h3>Contabilidade • Previsto × Recebido</h3>
               <div className="chart">
                 {grafico.map((g) => (
                   <div key={g.comp} className="chart-col">
@@ -2623,7 +2659,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   </div>
                 ))}
               </div>
-              <p className="muted">Dourado = previsto • Verde escuro = recebido</p>
+              <p className="muted">Ciano = previsto • Verde-petróleo = recebido</p>
             </section>
           )}
           <div className="sections-grid">
@@ -2660,6 +2696,53 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               )}
               <p className="muted">Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato). Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
             </section>
+          </div>
+          </div>
+          <aside className="dashboard-rail" aria-label="Agenda e atividades recentes">
+            <section className="card hoje-card">
+              <p className="rail-data">Hoje • {formatarData(hoje)}</p>
+              <h3>Agenda e próximos passos</h3>
+              <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
+              {proximosEventos.length === 0 ? <p className="muted">Nenhum próximo compromisso pendente.</p> : (
+                <ul className="rail-lista">
+                  {proximosEventos.map((e) => (
+                    <li key={e.id} className={`rail-item${e.data < hoje ? ' alerta' : ''}`}>
+                      <strong>{e.titulo}</strong>
+                      <span>{formatarData(e.data)}{e.imovelTitulo ? ` • ${e.imovelTitulo}` : ''}{e.inquilinoNome ? ` • ${e.inquilinoNome}` : ''}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda completa</button>
+            </section>
+            <section className="card">
+              <h3>Próximos vencimentos</h3>
+              {proximosVencimentos.length === 0 ? <p className="muted">Nenhuma cobrança pendente gerada. Nada é enviado automaticamente.</p> : (
+                <ul className="rail-lista">
+                  {proximosVencimentos.map((c) => (
+                    <li key={c.id as number} className="rail-item ouro">
+                      <strong>{formatarReais(Number(c.valor))}</strong>
+                      <span>{String(c.descricao)} • vence {formatarData(c.vencimento)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <section className="card">
+              <h3>Atividades recentes</h3>
+              {atividadesRecentes.length === 0 ? <p className="muted">Nenhuma ação registrada ainda.</p> : (
+                <ul className="rail-lista">
+                  {atividadesRecentes.map((a, idx) => (
+                    <li key={String(a.id ?? idx)} className="rail-item">
+                      <strong>{String(a.acao ?? 'Ação registrada')}</strong>
+                      <span>{String(a.detalhe ?? a.entidade ?? '')}{a.created_at ? ` • ${formatarData(a.created_at)}` : ''}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button type="button" className="btn-sm" onClick={() => setAba('Auditoria')}>Ver auditoria</button>
+            </section>
+          </aside>
           </div>
         </div>
       )}
