@@ -513,6 +513,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [conclusoesAgenda, setConclusoesAgenda] = useState<Row[]>([])
   const [agendaConfig, setAgendaConfig] = useState<Row | null>(null)
   const [agendaPronta, setAgendaPronta] = useState(false)
+  const [menuNovoAberto, setMenuNovoAberto] = useState(false)
+  const [pendenciasLimite, setPendenciasLimite] = useState(6)
+  const [pendenciaAberta, setPendenciaAberta] = useState('')
+  const [preferenciasPendencias, setPreferenciasPendencias] = useState<Row[]>([])
+  const [pendenciasProntas, setPendenciasProntas] = useState(false)
+  const [horaAtual] = useState(() => new Date().getHours())
 
   function limparMensagens() { setMsg(''); setErro('') }
 
@@ -580,6 +586,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     } catch {
       setTarefasAgenda([]); setConclusoesAgenda([]); setAgendaConfig(null); setAgendaPronta(false)
     }
+    try {
+      const pp = await supabase.from('dashboard_pendencias').select('*')
+      if (!pp.error) { setPreferenciasPendencias((pp.data ?? []) as Row[]); setPendenciasProntas(true) }
+      else { setPreferenciasPendencias([]); setPendenciasProntas(false) }
+    } catch { setPreferenciasPendencias([]); setPendenciasProntas(false) }
     try {
       setConvites(await listarConvites())
     } catch {
@@ -2718,6 +2729,90 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const ocupacaoCarteira = imoveis.length ? Math.round((imoveisAlugados / imoveis.length) * 100) : 0
   const proximosEventos = eventosAgendaPendentes.filter((e) => e.data >= hoje).slice(0, 5)
   const atividadesRecentes = auditoria.slice(0, 5)
+  const amanha = somarDias(hoje, 1)
+  const saudacaoDia = horaAtual < 12 ? 'Bom dia' : horaAtual < 18 ? 'Boa tarde' : 'Boa noite'
+  const compromissosHoje = eventosAgendaPendentes.filter((e) => e.data === hoje)
+  const compromissosAmanha = eventosAgendaPendentes.filter((e) => e.data === amanha)
+  type PendenciaDashboard = {
+    id: string; data: string; titulo: string; subtitulo: string; detalhe: string
+    prioridade: 'baixa' | 'media' | 'alta' | 'urgente'; aba: Aba; rotulo: string
+  }
+  const limitePendencias = somarDias(hoje, 30)
+  const pendenciasBase: PendenciaDashboard[] = [
+    ...eventosAgendaPendentes
+      .filter((e) => e.data <= limitePendencias && !(e.categoria === 'laudo' && laudos.length > 0))
+      .map((e) => ({
+        id: `agenda:${e.id}`, data: e.data, titulo: e.titulo,
+        subtitulo: [e.imovelTitulo, e.inquilinoNome].filter(Boolean).join(' • '),
+        detalhe: [e.detalhes, ...(e.passos ?? [])].filter(Boolean).join('\n'),
+        prioridade: e.prioridade, aba: (e.aba && (ABAS as readonly string[]).includes(e.aba) ? e.aba : 'Agenda') as Aba,
+        rotulo: e.categoria === 'chamado' ? 'Manutenção' : e.categoria === 'laudo' ? 'Laudo' : e.categoria === 'cobranca' ? 'Cobrança' : 'Agenda',
+      })),
+    ...documentosFinanceiros
+      .filter((d) => String(d.data ?? '') <= limitePendencias)
+      .map((d) => ({
+        id: `documento:${String(d.id)}`, data: String(d.data ?? hoje),
+        titulo: String(d.descricao ?? 'Conta/documento').split(' — ')[0],
+        subtitulo: `${formatarReais(Number(d.valor ?? 0))} • ${String(d.competencia ?? '')}`,
+        detalhe: String(d.descricao ?? ''), prioridade: String(d.data) < hoje ? 'alta' as const : 'media' as const,
+        aba: 'Documentos & Relatórios' as Aba, rotulo: 'Conta',
+      })),
+    ...consumo
+      .filter((c) => c.status === 'pendente')
+      .map((c) => ({
+        id: `consumo:${String(c.id)}`, data: String(c.vencimento ?? hoje),
+        titulo: `Conta de ${ROTULO_TIPO_GERAL[String(c.tipo)] ?? String(c.tipo)} pendente`,
+        subtitulo: `${String(c.concessionaria ?? '')} • ${formatarReais(Number(c.valor_total ?? 0))}`,
+        detalhe: String(c.observacao ?? 'Conta de consumo aguardando conferência.'), prioridade: String(c.vencimento) < hoje ? 'alta' as const : 'media' as const,
+        aba: 'Consumo' as Aba, rotulo: 'Conta',
+      })),
+    ...laudos
+      .filter((l) => ['recebida', 'em_analise'].includes(String(l.contestacao_status)) || (l.prazo_contestacao && String(l.prazo_contestacao) <= limitePendencias && String(l.contestacao_status) !== 'encerrada'))
+      .map((l) => ({
+        id: `laudo:${String(l.id)}`, data: String(l.prazo_contestacao ?? l.contestacao_recebida_em ?? hoje),
+        titulo: `Laudo de ${String(l.tipo)} nº ${String(l.numero ?? '—')} ${String(l.status) === 'contestado' ? 'contestado' : ''}`.trim(),
+        subtitulo: `Contestação: ${String(l.contestacao_status ?? '')} • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
+        detalhe: [String(l.itens_contestados ?? ''), String(l.observacao ?? '')].filter(Boolean).join('\n'),
+        prioridade: 'alta' as const, aba: 'Laudos de vistoria' as Aba, rotulo: 'Laudo',
+      })),
+  ]
+  const preferenciasPorPendencia = new Map(preferenciasPendencias.map((x) => [String(x.chave), x]))
+  const pesoPrioridade = { urgente: 0, alta: 1, media: 2, baixa: 3 }
+  const pendenciasDashboard = pendenciasBase
+    .map((item) => {
+      const pref = preferenciasPorPendencia.get(item.id)
+      const prioridade = pref && ['baixa', 'media', 'alta', 'urgente'].includes(String(pref.prioridade))
+        ? String(pref.prioridade) as PendenciaDashboard['prioridade'] : item.prioridade
+      return { ...item, prioridade, ordem: pref?.ordem == null ? null : Number(pref.ordem) }
+    })
+    .sort((a, b) =>
+      (a.ordem == null ? 999999 : a.ordem) - (b.ordem == null ? 999999 : b.ordem)
+      || pesoPrioridade[a.prioridade] - pesoPrioridade[b.prioridade]
+      || a.data.localeCompare(b.data) || a.titulo.localeCompare(b.titulo))
+  async function salvarPreferenciasPendencias(itens: { chave: string; prioridade: string; ordem: number }[]) {
+    setPreferenciasPendencias((atual) => {
+      const mapa = new Map(atual.map((x) => [String(x.chave), x]))
+      for (const item of itens) mapa.set(item.chave, { ...(mapa.get(item.chave) ?? {}), ...item })
+      return [...mapa.values()]
+    })
+    if (!pendenciasProntas) { setMsg('Ordem/prioridade ajustada nesta tela. Rode a migration 0017 para persistir no banco.'); return }
+    const { error } = await supabase.from('dashboard_pendencias').upsert(
+      itens.map((item) => ({ ...item, updated_at: new Date().toISOString() })), { onConflict: 'chave' },
+    )
+    if (error) setErro('Não consegui salvar a ordem/prioridade das pendências. Rode a migration 0017 no Supabase.')
+    else setMsg('Prioridades das pendências salvas.')
+  }
+  function moverPendencia(indice: number, direcao: -1 | 1) {
+    const destino = indice + direcao
+    if (destino < 0 || destino >= pendenciasDashboard.length) return
+    const lista = [...pendenciasDashboard]
+    const [item] = lista.splice(indice, 1)
+    lista.splice(destino, 0, item)
+    void salvarPreferenciasPendencias(lista.map((x, ordem) => ({ chave: x.id, prioridade: x.prioridade, ordem })))
+  }
+  function definirPrioridadePendencia(item: (typeof pendenciasDashboard)[number], prioridade: PendenciaDashboard['prioridade']) {
+    void salvarPreferenciasPendencias([{ chave: item.id, prioridade, ordem: item.ordem ?? pendenciasDashboard.findIndex((x) => x.id === item.id) }])
+  }
 
   const historicoDoImovel = (imovelId: number) => auditoria
     .filter((x) => Number(x.imovel_id) === imovelId)
@@ -2857,6 +2952,37 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   function abrirNovoLaudo(tipo: 'entrada' | 'saida' = 'entrada') {
     setAba('Laudos de vistoria'); irParaFormulario(`laudo-${tipo}`)
   }
+  function renderMenuNovo(escuro = false) {
+    const opcoes: { rotulo: string; descricao: string; acao: () => void }[] = [
+      { rotulo: 'Imóvel', descricao: 'Cadastrar na carteira', acao: () => abrirNovoImovel() },
+      { rotulo: 'Proprietário', descricao: 'Ligado ao imóvel', acao: () => abrirNovoProprietario() },
+      { rotulo: 'Inquilino', descricao: 'Novo contrato de locação', acao: () => abrirNovoInquilino() },
+      { rotulo: 'Condomínio', descricao: 'Dados/conta do condomínio', acao: () => abrirNovoCondominio() },
+      { rotulo: 'Contrato', descricao: 'Locação, administração ou intermediação', acao: () => abrirNovoContrato() },
+      { rotulo: 'Conta', descricao: 'Consumo ou conta a conferir', acao: () => abrirNovaConta() },
+      { rotulo: 'Chamado', descricao: 'Manutenção/demanda', acao: () => abrirNovoChamado() },
+      { rotulo: 'Documento', descricao: 'Anexar PDF/termo', acao: () => abrirNovoDocumento() },
+      { rotulo: 'Laudo de entrada', descricao: 'Vistoria de entrada', acao: () => abrirNovoLaudo('entrada') },
+      { rotulo: 'Laudo de saída', descricao: 'Vistoria de saída', acao: () => abrirNovoLaudo('saida') },
+      { rotulo: 'Negócio em lote', descricao: 'Subir contratos juntos', acao: () => { setAba('Anexos'); irParaFormulario('form-anexo') } },
+    ]
+    return (
+      <div className={`menu-novo${escuro ? ' menu-novo-escuro' : ''}`}>
+        <button type="button" className="btn-novo-compacto" aria-haspopup="menu" aria-expanded={menuNovoAberto}
+          onClick={() => setMenuNovoAberto((v) => !v)}>+ Novo <span aria-hidden="true">▾</span></button>
+        {menuNovoAberto && (
+          <div className="menu-novo-opcoes" role="menu" aria-label="O que você quer cadastrar?">
+            {opcoes.map((opcao) => (
+              <button key={opcao.rotulo} type="button" role="menuitem"
+                onClick={() => { setMenuNovoAberto(false); opcao.acao() }}>
+                <strong>{opcao.rotulo}</strong><span>{opcao.descricao}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
 
 
   return (
@@ -2902,20 +3028,74 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <div className="dashboard-hero">
             <div>
               <p className="dashboard-eyebrow">Dashboard • {mesNome}</p>
-              <h2>Olá, <span>{perfil.nome}</span></h2>
-              <p>Sua operação de administração em um só lugar: agenda, carteira, contratos e financeiro.</p>
+              <h2>{saudacaoDia}, <span>{perfil.nome}</span></h2>
+              <p>
+                {compromissosHoje.length > 0
+                  ? `Hoje você tem ${compromissosHoje.length} compromisso(s): ${compromissosHoje.slice(0, 2).map((e) => e.titulo).join('; ')}.`
+                  : 'Hoje não há compromisso vencendo na agenda.'}
+                {' '}{compromissosAmanha.length > 0
+                  ? `Amanhã: ${compromissosAmanha.length} compromisso(s), começando por ${compromissosAmanha[0].titulo}.`
+                  : 'Amanhã também está livre na agenda.'}
+                {agendaAtrasadas > 0 ? ` Atenção: ${agendaAtrasadas} item(ns) atrasado(s) pedem olhar primeiro.` : ''}
+              </p>
             </div>
-            <div className="dashboard-actions add-actions" aria-label="Adicionar">
-              <button type="button" className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
-              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoProprietario()}>+ Novo proprietário</button>
-              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoInquilino()}>+ Novo inquilino</button>
-              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoCondominio()}>+ Novo condomínio</button>
-              <button type="button" onClick={() => setAba('Clientes')}>Buscar cliente ou imóvel</button>
-              <button type="button" className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
+            <div className="dashboard-actions dashboard-actions-compactas" aria-label="Ações rápidas">
+              {renderMenuNovo()}
+              <button type="button" className="btn-compacto" onClick={() => setAba('Clientes')}>Buscar</button>
+              <button type="button" className="btn-compacto" onClick={() => setAba('Agenda')}>Agenda</button>
             </div>
           </div>
           <div className="dashboard-layout">
           <div className="dashboard-main">
+          <section className="card pendencias-card" aria-label="Pendências">
+            <div className="pendencias-head">
+              <div>
+                <h3>Pendências</h3>
+                <p className="muted">Toque para expandir. Use ↑ ↓ para mover e defina a prioridade de cada item.</p>
+              </div>
+              <span className="pendencias-total">{pendenciasDashboard.length}</span>
+            </div>
+            {pendenciasDashboard.length === 0 ? <p className="muted">Nenhuma pendência nos próximos 30 dias.</p> : (
+              <div className="pendencias-lista">
+                {pendenciasDashboard.slice(0, pendenciasLimite).map((item, indice) => {
+                  const aberto = pendenciaAberta === item.id
+                  return (
+                    <article key={item.id} className={`pendencia-item prioridade-${item.prioridade}${item.data < hoje ? ' atrasada' : ''}`}>
+                      <button type="button" className="pendencia-resumo" aria-expanded={aberto}
+                        onClick={() => setPendenciaAberta(aberto ? '' : item.id)}>
+                        <span className="pendencia-data">{item.data < hoje ? 'Atrasada' : item.data === hoje ? 'Hoje' : item.data === amanha ? 'Amanhã' : formatarData(item.data)}</span>
+                        <span className="pendencia-texto"><strong>{item.titulo}</strong>{item.subtitulo && <small>{item.subtitulo}</small>}</span>
+                        <span className="pendencia-tag">{item.rotulo}</span>
+                        <span aria-hidden="true">{aberto ? '▴' : '▾'}</span>
+                      </button>
+                      {aberto && (
+                        <div className="pendencia-detalhe">
+                          {item.detalhe.split('\n').filter(Boolean).slice(0, 8).map((linha, i) => <p key={i}>{linha}</p>)}
+                          <div className="pendencia-controles">
+                            <label>Prioridade
+                              <select value={item.prioridade} onChange={(e) => definirPrioridadePendencia(item, e.target.value as typeof item.prioridade)}>
+                                <option value="urgente">Urgente</option><option value="alta">Alta</option>
+                                <option value="media">Média</option><option value="baixa">Baixa</option>
+                              </select>
+                            </label>
+                            <button type="button" className="btn-sm" disabled={indice === 0} onClick={() => moverPendencia(indice, -1)}>↑ Mover</button>
+                            <button type="button" className="btn-sm" disabled={indice === pendenciasDashboard.length - 1} onClick={() => moverPendencia(indice, 1)}>↓ Mover</button>
+                            <button type="button" className="btn-sm btn-gold" onClick={() => setAba(item.aba)}>Abrir detalhes</button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+            {pendenciasDashboard.length > 6 && (
+              <button type="button" className="btn-compacto pendencias-ver-mais"
+                onClick={() => setPendenciasLimite((v) => v >= pendenciasDashboard.length ? 6 : Math.min(pendenciasDashboard.length, v + 6))}>
+                {pendenciasLimite >= pendenciasDashboard.length ? 'Ver menos' : `Ver mais (${pendenciasDashboard.length - pendenciasLimite} restantes)`}
+              </button>
+            )}
+          </section>
           {imoveis.length > 0 && contratos.length === 0 && (
             <p className="proximo-passo">Próximo passo: cadastre o contrato do imóvel na aba Contratos.</p>
           )}
@@ -2926,24 +3106,24 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Boletos & Pix e envie à inquilina.</p>
           )}
           <div className="kpi-grid">
-            <div className="kpi"><p className="kpi-label">Aluguéis do mês</p><p className="kpi-value">{formatarReais(alugueisMes)}</p><p className="kpi-sub">{contratosLocacaoAtivos.length} contrato(s) de locação ativo(s)</p></div>
-            <div className="kpi"><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></div>
-            <div className="kpi"><p className="kpi-label">Chamados abertos</p><p className="kpi-value">{chamadosAbertos.length}</p><p className="kpi-sub">Aguardando andamento</p></div>
-            <div className="kpi"><p className="kpi-label">Próximos vencimentos</p><p className="kpi-value">{vencimentosFuturos.length}</p><p className="kpi-sub">{vencimentosFuturos.length > 0 ? `Próximo em ${formatarData(vencimentosFuturos[0].vencimento)}` : 'Nenhum vencimento próximo'}</p></div>
+            <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Contratos')}><p className="kpi-label">Aluguéis do mês</p><p className="kpi-value">{formatarReais(alugueisMes)}</p><p className="kpi-sub">{contratosLocacaoAtivos.length} contrato(s) de locação ativo(s)</p></button>
+            <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Financeiro')}><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></button>
+            <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Chamados')}><p className="kpi-label">Chamados abertos</p><p className="kpi-value">{chamadosAbertos.length}</p><p className="kpi-sub">Aguardando andamento</p></button>
+            <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Agenda')}><p className="kpi-label">Próximos vencimentos</p><p className="kpi-value">{vencimentosFuturos.length}</p><p className="kpi-sub">{vencimentosFuturos.length > 0 ? `Próximo em ${formatarData(vencimentosFuturos[0].vencimento)}` : 'Nenhum vencimento próximo'}</p></button>
           </div>
           <div className="resumo-grid">
             <section className="card resumo-card">
               <h3>Resumo de tarefas</h3>
               <p className="muted">O que pede sua atenção agora, sem inventar número: tudo vem da agenda e dos chamados reais.</p>
               <div className="tarefa-grid">
-                <div className="tarefa-box tarefa-hoje"><strong>{agendaHoje}</strong><span>Hoje</span></div>
-                <div className="tarefa-box tarefa-atraso"><strong>{agendaAtrasadas}</strong><span>Atrasadas</span></div>
-                <div className="tarefa-box tarefa-chamado"><strong>{chamadosAbertos.length}</strong><span>Chamados abertos</span></div>
+                <button type="button" className="tarefa-box tarefa-hoje" onClick={() => setAba('Agenda')}><strong>{agendaHoje}</strong><span>Hoje</span></button>
+                <button type="button" className="tarefa-box tarefa-atraso" onClick={() => setAba('Agenda')}><strong>{agendaAtrasadas}</strong><span>Atrasadas</span></button>
+                <button type="button" className="tarefa-box tarefa-chamado" onClick={() => setAba('Chamados')}><strong>{chamadosAbertos.length}</strong><span>Chamados abertos</span></button>
               </div>
               <p className="mt-12"><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
             </section>
             <section className="card resumo-card">
-              <h3>Carteira de imóveis</h3>
+              <button type="button" className="titulo-clicavel" onClick={() => setAba('Imóveis')}><h3>Carteira de imóveis ›</h3></button>
               <div className="carteira-flex">
                 <div className="donut" style={{ '--ocupacao': `${ocupacaoCarteira}%` } as React.CSSProperties} aria-label={`${ocupacaoCarteira}% da carteira alugada`}>
                   <div className="donut-centro"><strong>{imoveis.length}</strong><span>imóvel(is)</span></div>
@@ -2977,14 +3157,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <div className="painel painel-fluxo">
             <h3>Fluxo rápido</h3>
             <p className="muted">Novo negócio: suba os PDFs em lote, revise uma vez e abra a pasta em Clientes. Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong>. Cadastrar ou editar não envia convite, cobrança nem notificação.</p>
-            <div className="acao-linha add-actions">
-              <button className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
-              <button className="btn-add btn-add-sec" onClick={() => abrirNovoContrato()}>+ Novo contrato</button>
-              <button className="btn-add btn-add-sec" onClick={() => abrirNovaConta()}>+ Nova conta</button>
-              <button className="btn-add btn-add-sec" onClick={() => abrirNovoChamado()}>+ Novo chamado</button>
-              <button className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
-              <button onClick={() => setAba('Clientes')}>Abrir clientes</button>
-              <button onClick={() => setAba('Agenda')}>Ver agenda</button>
+            <div className="acao-linha dashboard-actions-compactas">
+              {renderMenuNovo(true)}
+              <button type="button" className="btn-compacto" onClick={() => setAba('Clientes')}>Clientes</button>
+              <button type="button" className="btn-compacto" onClick={() => setAba('Agenda')}>Agenda</button>
             </div>
           </div>
           <div className="mini-grid">
@@ -3058,9 +3234,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               {proximosEventos.length === 0 ? <p className="muted">Nenhum próximo compromisso pendente.</p> : (
                 <ul className="rail-lista">
                   {proximosEventos.map((e) => (
-                    <li key={e.id} className={`rail-item${e.data < hoje ? ' alerta' : ''}`}>
-                      <strong>{e.titulo}</strong>
-                      <span>{formatarData(e.data)}{e.imovelTitulo ? ` • ${e.imovelTitulo}` : ''}{e.inquilinoNome ? ` • ${e.inquilinoNome}` : ''}</span>
+                    <li key={e.id}>
+                      <button type="button" className={`rail-item rail-clicavel${e.data < hoje ? ' alerta' : ''}`} onClick={() => setAba('Agenda')}>
+                        <strong>{e.titulo}</strong>
+                        <span>{formatarData(e.data)}{e.imovelTitulo ? ` • ${e.imovelTitulo}` : ''}{e.inquilinoNome ? ` • ${e.inquilinoNome}` : ''}</span>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -3072,9 +3250,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               {proximosVencimentos.length === 0 ? <p className="muted">Nenhuma cobrança pendente gerada. Nada é enviado automaticamente.</p> : (
                 <ul className="rail-lista">
                   {proximosVencimentos.map((c) => (
-                    <li key={c.id as number} className="rail-item ouro">
-                      <strong>{formatarReais(Number(c.valor))}</strong>
-                      <span>{String(c.descricao)} • vence {formatarData(c.vencimento)}</span>
+                    <li key={c.id as number}>
+                      <button type="button" className="rail-item rail-clicavel ouro" onClick={() => setAba('Financeiro')}>
+                        <strong>{formatarReais(Number(c.valor))}</strong>
+                        <span>{String(c.descricao)} • vence {formatarData(c.vencimento)}</span>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -3085,9 +3265,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               {atividadesRecentes.length === 0 ? <p className="muted">Nenhuma ação registrada ainda.</p> : (
                 <ul className="rail-lista">
                   {atividadesRecentes.map((a, idx) => (
-                    <li key={String(a.id ?? idx)} className="rail-item">
-                      <strong>{String(a.acao ?? 'Ação registrada')}</strong>
-                      <span>{String(a.detalhe ?? a.entidade ?? '')}{a.created_at ? ` • ${formatarData(a.created_at)}` : ''}</span>
+                    <li key={String(a.id ?? idx)}>
+                      <button type="button" className="rail-item rail-clicavel" onClick={() => setAba('Auditoria')}>
+                        <strong>{String(a.titulo ?? a.acao ?? 'Ação registrada')}</strong>
+                        <span>{String(a.detalhe ?? a.entidade ?? '')}{a.created_at ? ` • ${formatarData(a.created_at)}` : ''}</span>
+                      </button>
                     </li>
                   ))}
                 </ul>
