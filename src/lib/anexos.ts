@@ -7,13 +7,16 @@ import { supabase } from './supabase'
 
 export const BUCKET_CONTRATOS = 'contratos'
 
-export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'outro'
+export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'laudo_entrada' | 'laudo_saida' | 'contestacao' | 'outro'
 
 export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
   locacao: 'Locação',
   administracao: 'Administração',
   intermediacao: 'Intermediação',
   termo: 'Termo',
+  laudo_entrada: 'Laudo de vistoria — entrada',
+  laudo_saida: 'Laudo de vistoria — saída',
+  contestacao: 'Contestação do laudo',
   outro: 'Outro',
 }
 

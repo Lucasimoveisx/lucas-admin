@@ -10,6 +10,7 @@ export const TABELAS_BACKUP = [
   'contas_recebimento',
   'repasses',
   'chamados',
+  'laudos_vistoria',
   'chamado_mensagens',
   'contas_consumo',
   'config_lembretes',
