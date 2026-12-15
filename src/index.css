@@ -502,3 +502,25 @@ tr:last-child td { border-bottom: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+/* ---------- Clientes e fluxo rápido ---------- */
+.cliente-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+}
+.cliente-card {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.cliente-card span { color: var(--text-muted); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.cliente-card-ativo { border-color: var(--gold); box-shadow: var(--focus-ring); }
+.painel-fluxo { margin-bottom: 16px; }
+@media (max-width: 639px) {
+  .cliente-card { min-height: 88px; }
+}
