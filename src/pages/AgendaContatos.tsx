@@ -219,7 +219,7 @@ export default function AgendaContatos() {
 
   return (
     <section>
-      <h2 className="page-title">Contatos</h2>
+      <div className="page-head"><h2 className="page-title">Contatos</h2><div className="add-actions"><button type="button" className="btn-add" onClick={() => { limparFormulario(); window.setTimeout(() => document.getElementById('form-contato')?.scrollIntoView({ behavior: 'smooth' }), 60) }}>+ Novo contato</button><button type="button" className="btn-add btn-add-sec" onClick={() => { limparFormulario(); setFormTipo('condominio'); window.setTimeout(() => document.getElementById('form-contato')?.scrollIntoView({ behavior: 'smooth' }), 60) }}>+ Novo condomínio</button></div></div>
       <p className="muted">A agenda de telefones da operação: condomínio, síndico, portaria, zelador e administração, com horários. Não confundir com a aba Agenda — aquela é o calendário de tarefas; esta é a agenda de contatos. Só você (administração) vê estes contatos. Nem o proprietário, nem a inquilina, nem o Portal veem nada daqui.</p>
       {!prontos && (
         <p className="erro-box">A agenda de contatos ainda não foi criada no banco — rode a migration 0011 no Supabase (SQL Editor). Enquanto isso, nada aqui pode ser guardado.</p>
@@ -227,8 +227,8 @@ export default function AgendaContatos() {
       {msg && <p className="msg">{msg}</p>}
       {erro && <p className="erro-box">{erro}</p>}
 
-      <h3>{editandoId === null ? 'Cadastrar contato' : 'Editar contato'}</h3>
-      <form onSubmit={(e) => void salvar(e)}>
+      <h3 id="form-contato">{editandoId === null ? 'Cadastrar contato' : 'Editar contato'}</h3>
+      <form onSubmit={(e) => void salvar(e)} className="form-premium">
         <div className="acao-linha">
           <label>Imóvel (opcional)
             <select value={formImovelId} onChange={(e) => escolherImovel(e.target.value)}>

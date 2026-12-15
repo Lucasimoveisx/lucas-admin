@@ -291,7 +291,7 @@ export default function Seguros() {
 
   return (
     <section>
-      <h2 className="page-title">Seguros</h2>
+      <div className="page-head"><h2 className="page-title">Seguros</h2><div className="add-actions"><button type="button" className="btn-add" onClick={() => { limparFormulario(); window.setTimeout(() => document.getElementById('form-seguro')?.scrollIntoView({ behavior: 'smooth' }), 60) }}>+ Nova apólice</button></div></div>
       <p className="muted">Guarde aqui as apólices de seguro de cada imóvel — a do Ap 307 é o seguro incêndio, exigido pelo contrato de locação. A Agenda avisa a renovação 30 dias antes, 7 dias antes e no dia. Só você (administração) vê as apólices. Nem o proprietário, nem a inquilina, nem o Portal veem nada daqui.</p>
       {!prontos && (
         <p className="erro-box">Os seguros ainda não foram criados no banco — rode a migration 0012 no Supabase (SQL Editor). Enquanto isso, nada aqui pode ser guardado.</p>
@@ -299,9 +299,9 @@ export default function Seguros() {
       {msg && <p className="msg">{msg}</p>}
       {erro && <p className="erro-box">{erro}</p>}
 
-      <h3>{editando ? `Editar apólice — ${editando.numero_apolice}` : 'Cadastrar apólice'}</h3>
+      <h3 id="form-seguro">{editando ? `Editar apólice — ${editando.numero_apolice}` : 'Cadastrar apólice'}</h3>
       <p className="muted">Preencha os dados e, se quiser, anexe o PDF da apólice. Dá para guardar só os dados, sem arquivo — e dá para guardar os dados com o PDF junto. Para preencher sozinho, escolha o PDF no campo &quot;Arquivo&quot; e clique em &quot;Ler apólice (PDF)&quot;.</p>
-      <form onSubmit={(e) => void salvarSeguro(e)} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+      <form onSubmit={(e) => void salvarSeguro(e)} className="form-grid form-premium">
         <label>Contrato (opcional)
           <select value={formContratoId} onChange={(e) => aoTrocarContrato(e.target.value)}>
             <option value="">Sem contrato (só o imóvel)</option>

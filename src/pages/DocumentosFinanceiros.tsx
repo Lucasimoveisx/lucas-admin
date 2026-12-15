@@ -184,7 +184,7 @@ export default function DocumentosFinanceiros() {
   return (
     <section>
       <style>{`@media print { body * { visibility: hidden; } #relatorio-demonstrativo, #relatorio-demonstrativo * { visibility: visible; } #relatorio-demonstrativo { position: absolute; left: 0; top: 0; width: 100%; } }`}</style>
-      <h2 className="page-title">Contas, comprovantes e relatório</h2>
+      <div className="page-head"><h2 className="page-title">Contas, comprovantes e relatório</h2><div className="add-actions"><button type="button" className="btn-add" onClick={() => { setFormTipo('conta'); window.setTimeout(() => document.getElementById('form-documento')?.scrollIntoView({ behavior: 'smooth' }), 60) }}>+ Nova conta</button><button type="button" className="btn-add btn-add-sec" onClick={() => { setFormTipo('conta'); setFormDescricao('Condomínio'); window.setTimeout(() => document.getElementById('form-documento')?.scrollIntoView({ behavior: 'smooth' }), 60) }}>+ Novo condomínio</button><button type="button" className="btn-add btn-add-sec" onClick={() => window.setTimeout(() => document.getElementById('form-documento')?.scrollIntoView({ behavior: 'smooth' }), 60)}>+ Novo documento</button></div></div>
       <p className="muted">Todo mês, guarde aqui as contas (boleto do condomínio, guia do IPTU) e os comprovantes de pagamento de tudo — com ou sem arquivo anexo. Só você (administração) vê estes documentos. Nem o proprietário, nem a inquilina, nem o Portal veem nada daqui.</p>
       {!prontos && (
         <p className="erro-box">As contas e os comprovantes ainda não foram criados no banco — rode a migration 0009 no Supabase (SQL Editor). Enquanto isso, nada aqui pode ser guardado.</p>
@@ -192,9 +192,9 @@ export default function DocumentosFinanceiros() {
       {msg && <p className="msg">{msg}</p>}
       {erro && <p className="erro-box">{erro}</p>}
 
-      <h3>Anexar conta ou comprovante</h3>
+      <h3 id="form-documento">Anexar conta ou comprovante</h3>
       <p className="muted">Preencha os dados e, se quiser, anexe o arquivo (PDF ou foto). Dá para guardar só os dados, sem arquivo — e dá para guardar os dados com o arquivo junto.</p>
-      <form onSubmit={(e) => void salvarDocumento(e)} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+      <form onSubmit={(e) => void salvarDocumento(e)} className="form-grid form-premium">
         <label>Contrato
           <select required value={formContratoId} onChange={(e) => { setFormContratoId(e.target.value); setFormCobrancaId('') }}>
             <option value="">Escolha o contrato…</option>
@@ -274,7 +274,7 @@ export default function DocumentosFinanceiros() {
 
       <h3>Relatório demonstrativo por período</h3>
       <p className="muted">Escolha o contrato e o período. O relatório mostra, mês a mês, aluguel, condomínio, IPTU, consumo e outros, o total, o que foi pago, o que falta, a taxa de administração e o líquido ao proprietário — e a lista das contas e comprovantes anexados no período. A taxa segue a regra do contrato: {contratoRel ? `${Number(contratoRel.taxa_admin_pct ?? 10)}% só a partir do ${Number(contratoRel.taxa_a_partir_do_aluguel ?? 2)}º aluguel recebido.` : '10% só a partir do 2º aluguel recebido.'}</p>
-      <form onSubmit={gerarRelatorio} style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+      <form onSubmit={gerarRelatorio} className="form-narrow form-premium">
         <label>Contrato
           <select required value={relContratoId} onChange={(e) => { setRelContratoId(e.target.value); setRelatorio(null) }}>
             <option value="">Escolha o contrato…</option>

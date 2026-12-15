@@ -359,7 +359,7 @@ export default function Agenda(props: AgendaProps) {
 
   return (
     <div>
-      <h2 className="page-title">Agenda</h2>
+      <div className="page-head"><h2 className="page-title">Agenda</h2><div className="add-actions"><button type="button" className="btn-add" onClick={() => window.setTimeout(() => document.getElementById('form-tarefa')?.scrollIntoView({ behavior: 'smooth' }), 60)}>+ Nova tarefa</button></div></div>
       {!agendaPronta && (
         <p className="erro-box">A agenda mostra os eventos automáticos, mas concluir, ignorar, adiar e criar tarefas precisam da migration 0007 no Supabase (arquivo supabase/migrations/0007_agenda.sql — rode no SQL Editor).</p>
       )}
@@ -450,8 +450,8 @@ export default function Agenda(props: AgendaProps) {
       </section>
 
       <section>
-        <h3>{editandoId ? 'Editar tarefa' : 'Nova tarefa'}</h3>
-        <form onSubmit={salvarTarefa} className="form-grid form-narrow">
+        <h3 id="form-tarefa">{editandoId ? 'Editar tarefa' : 'Nova tarefa'}</h3>
+        <form onSubmit={salvarTarefa} className="form-grid form-narrow form-premium">
           <label>Título <input value={formTarefa.titulo} onChange={(e) => setFormTarefa({ ...formTarefa, titulo: e.target.value })} placeholder="Ex.: Ligar para o Claudio sobre o armário" /></label>
           <label>Data <input type="date" value={formTarefa.data} onChange={(e) => setFormTarefa({ ...formTarefa, data: e.target.value })} /></label>
           <label>Categoria

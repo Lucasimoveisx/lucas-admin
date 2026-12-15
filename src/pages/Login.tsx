@@ -2,6 +2,34 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, type Profile } from '../lib/supabase'
 
+function CampoSenha({ rotulo, valor, onChange, autoComplete }: {
+  rotulo: string; valor: string; onChange: (valor: string) => void; autoComplete: string
+}) {
+  const [visivel, setVisivel] = useState(false)
+  return (
+    <label>{rotulo}
+      <span className="campo-senha">
+        <input required type={visivel ? 'text' : 'password'} autoComplete={autoComplete} value={valor} onChange={(e) => onChange(e.target.value)} />
+        <button
+          type="button"
+          className="btn-ver-senha"
+          aria-label={visivel ? 'Ocultar senha' : 'Ver senha'}
+          aria-pressed={visivel}
+          title={visivel ? 'Ocultar senha' : 'Ver senha'}
+          onClick={() => setVisivel((v) => !v)}
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+            <circle cx="12" cy="12" r="3" />
+            {visivel && <path d="M4 4l16 16" />}
+          </svg>
+          <span>{visivel ? 'Ocultar' : 'Ver'}</span>
+        </button>
+      </span>
+    </label>
+  )
+}
+
 export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
@@ -118,8 +146,8 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
           <>
             <p className="muted text-center">Crie sua senha nova para entrar no painel.</p>
             <form onSubmit={redefinir}>
-              <label>Nova senha <input required type="password" value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} /></label>
-              <label>Repita a nova senha <input required type="password" value={novaSenha2} onChange={(e) => setNovaSenha2(e.target.value)} /></label>
+              <CampoSenha rotulo="Nova senha" valor={novaSenha} onChange={setNovaSenha} autoComplete="new-password" />
+              <CampoSenha rotulo="Repita a nova senha" valor={novaSenha2} onChange={setNovaSenha2} autoComplete="new-password" />
               {erro && <p className="erro">{erro}</p>}
               <button type="submit">Criar senha nova</button>
               <p className="text-center">
@@ -132,7 +160,7 @@ export default function Login({ onLogin }: { onLogin: (p: Profile) => void }) {
             <p className="muted text-center">Entre com e-mail e senha.</p>
             <form onSubmit={entrar}>
               <label>E-mail <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-              <label>Senha <input required type="password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
+              <CampoSenha rotulo="Senha" valor={senha} onChange={setSenha} autoComplete="current-password" />
               {erro && <p className="erro">{erro}</p>}
               {ok && <p className="ok">{ok}</p>}
               <button type="submit">Entrar no painel</button>

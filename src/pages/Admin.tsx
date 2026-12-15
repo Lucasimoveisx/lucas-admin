@@ -13,7 +13,7 @@ import {
 } from '../lib/whatsapp'
 import { prorataDias, porLeitura, porRateio, valorMensalComProrata, taxaAdministracao, encargosAtraso } from '../lib/proporcional'
 import { exportarBackup, validarBackup, baixarJson, type BackupFile } from '../lib/backup'
-import { registrarAuditoria } from '../lib/auditoria'
+import { registrarAuditoria, registrarHistoricoManual, excluirHistorico } from '../lib/auditoria'
 import { formatarReais, formatarData, formatarDataHora, hojeISO, somarDias, somarMeses } from '../lib/formatar'
 import { TIPOS_IMOVEL, rotuloTipoImovel, INDICES_REAJUSTE, GARANTIAS, ROTULO_GARANTIA, TIPOS_CONTRATO, tipoContrato, ehLocacao, rotuloTipoContrato, type TipoContrato } from '../lib/imoveis'
 import {
@@ -524,7 +524,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       supabase.from('boletos').select('*').order('id'),
       supabase.from('chamados').select('*').order('id'),
       supabase.from('contas_consumo').select('*').order('id'),
-      supabase.from('auditoria').select('*').order('id', { ascending: false }).limit(50),
+      supabase.from('auditoria').select('*').order('id', { ascending: false }).limit(500),
       supabase.from('config_lembretes').select('*').limit(1).single(),
       supabase.from('contas_recebimento').select('*').order('id'),
       supabase.from('repasses').select('*').order('competencia', { ascending: false }),
@@ -1819,6 +1819,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [loteObservacao, setLoteObservacao] = useState('')
   const [buscaCliente, setBuscaCliente] = useState('')
   const [clienteSelecionado, setClienteSelecionado] = useState('')
+  const [historicoImovelId, setHistoricoImovelId] = useState<number | null>(null)
+  const [historicoForm, setHistoricoForm] = useState({ id: 0, imovel_id: 0, contrato_id: 0, data_evento: hojeISO(), titulo: '', detalhe: '' })
 
   async function carregarAnexos() {
     try {
@@ -2585,7 +2587,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const clientes = (() => {
     const mapa = new Map<string, {
       chave: string; nome: string; papeis: Set<string>; contratos: Row[]; imoveis: Row[]
-      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]; laudos: Row[]; contas: Row[]; documentos: Row[]
+      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]; laudos: Row[]; contas: Row[]; documentos: Row[]; historico: Row[]
       email: string; contato: string
     }>()
     const obter = (nomeBruto: unknown, papel: string) => {
@@ -2595,7 +2597,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       if (!mapa.has(chave)) {
         mapa.set(chave, {
           chave, nome, papeis: new Set(), contratos: [], imoveis: [], anexos: [],
-          seguros: [], cobrancas: [], chamados: [], laudos: [], contas: [], documentos: [], email: '', contato: '',
+          seguros: [], cobrancas: [], chamados: [], laudos: [], contas: [], documentos: [], historico: [], email: '', contato: '',
         })
       }
       const cliente = mapa.get(chave)!
@@ -2626,6 +2628,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           && !cliente.contas.some((y) => y.id === x.id)))
         cliente.documentos.push(...documentosFinanceiros.filter((x) => Number(x.contrato_id) === Number(c.id)
           && !cliente.documentos.some((y) => y.id === x.id)))
+        cliente.historico.push(...auditoria.filter((x) => Number(x.imovel_id) === Number(c.imovel_id)
+          && !cliente.historico.some((y) => y.id === x.id)))
       }
       if (inquilina) {
         inquilina.email ||= String(c.inquilino_email ?? '')
@@ -2715,6 +2719,146 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const proximosEventos = eventosAgendaPendentes.filter((e) => e.data >= hoje).slice(0, 5)
   const atividadesRecentes = auditoria.slice(0, 5)
 
+  const historicoDoImovel = (imovelId: number) => auditoria
+    .filter((x) => Number(x.imovel_id) === imovelId)
+    .sort((a, b) => String(b.data_evento ?? b.created_at ?? '').localeCompare(String(a.data_evento ?? a.created_at ?? '')) || Number(b.id) - Number(a.id))
+  function novoHistorico(imovel: Row) {
+    const contrato = contratos.find((c) => Number(c.imovel_id) === Number(imovel.id) && ehLocacao(c))
+    setHistoricoImovelId(Number(imovel.id))
+    setHistoricoForm({ id: 0, imovel_id: Number(imovel.id), contrato_id: Number(contrato?.id ?? 0), data_evento: hojeISO(), titulo: '', detalhe: '' })
+    irParaFormulario(`historico-imovel-${String(imovel.id)}`)
+  }
+  function editarHistorico(item: Row) {
+    setHistoricoImovelId(Number(item.imovel_id))
+    setHistoricoForm({
+      id: Number(item.id), imovel_id: Number(item.imovel_id), contrato_id: Number(item.contrato_id ?? 0),
+      data_evento: String(item.data_evento ?? String(item.created_at ?? hojeISO()).slice(0, 10)),
+      titulo: String(item.titulo ?? item.acao ?? ''), detalhe: String(item.detalhe ?? ''),
+    })
+    irParaFormulario(`historico-imovel-${String(item.imovel_id)}`)
+  }
+  async function salvarHistorico(e: React.FormEvent) {
+    e.preventDefault(); limparMensagens()
+    if (!historicoForm.imovel_id || !historicoForm.titulo.trim() || !historicoForm.data_evento) { setErro('Informe imóvel, data e título do histórico.'); return }
+    const { error } = await registrarHistoricoManual({
+      id: historicoForm.id || undefined, imovelId: historicoForm.imovel_id,
+      contratoId: historicoForm.contrato_id || undefined, dataEvento: historicoForm.data_evento,
+      titulo: historicoForm.titulo, detalhe: historicoForm.detalhe,
+    })
+    if (error) { setErro(/imovel_id|data_evento|titulo/i.test(error.message) ? 'Aplique a migration 0016 no Supabase para ativar o histórico por imóvel.' : erroAmigavel(error, 'Não consegui salvar o histórico.')); return }
+    setMsg(historicoForm.id ? 'Histórico atualizado.' : 'Ação registrada no histórico do imóvel.')
+    setHistoricoForm({ id: 0, imovel_id: historicoForm.imovel_id, contrato_id: historicoForm.contrato_id, data_evento: hojeISO(), titulo: '', detalhe: '' })
+    carregar()
+  }
+  async function removerHistorico(item: Row) {
+    if (!window.confirm(`Excluir este lançamento do histórico?\n\n${String(item.titulo ?? item.acao)}`)) return
+    const { error } = await excluirHistorico(Number(item.id))
+    if (error) { setErro(erroAmigavel(error, 'Não consegui excluir o lançamento.')); return }
+    setMsg('Lançamento excluído do histórico.'); carregar()
+  }
+  function HistoricoImovel({ imovel }: { imovel: Row }) {
+    const itens = historicoDoImovel(Number(imovel.id))
+    const aberto = historicoImovelId === Number(imovel.id)
+    return (
+      <div className="historico-imovel" id={`historico-imovel-${String(imovel.id)}`}>
+        <div className="page-head">
+          <div><h3>Histórico do imóvel</h3><p className="muted">Toda ação relevante entra aqui automaticamente. Data, título e descrição podem ser corrigidos.</p></div>
+          <div className="add-actions">
+            <button type="button" className="btn-add btn-add-sec" onClick={() => setHistoricoImovelId(aberto ? null : Number(imovel.id))}>{aberto ? 'Fechar histórico' : `Ver histórico (${itens.length})`}</button>
+            <button type="button" className="btn-add" onClick={() => novoHistorico(imovel)}>+ Registrar ação</button>
+          </div>
+        </div>
+        {aberto && (
+          <>
+            <form onSubmit={salvarHistorico} className="form-grid form-premium historico-form">
+              <label>Data<input type="date" required value={historicoForm.imovel_id === Number(imovel.id) ? historicoForm.data_evento : hojeISO()} onChange={(e) => setHistoricoForm({ ...historicoForm, imovel_id: Number(imovel.id), data_evento: e.target.value })} /></label>
+              <label>Título<input required placeholder="Ex.: Visita realizada, reparo concluído…" value={historicoForm.imovel_id === Number(imovel.id) ? historicoForm.titulo : ''} onChange={(e) => setHistoricoForm({ ...historicoForm, imovel_id: Number(imovel.id), titulo: e.target.value })} /></label>
+              <label className="campo-longo">Descrição<textarea placeholder="O que aconteceu, quem fez e qual o próximo passo…" value={historicoForm.imovel_id === Number(imovel.id) ? historicoForm.detalhe : ''} onChange={(e) => setHistoricoForm({ ...historicoForm, imovel_id: Number(imovel.id), detalhe: e.target.value })} /></label>
+              <div className="form-actions">
+                <button type="submit">{historicoForm.id && historicoForm.imovel_id === Number(imovel.id) ? 'Salvar alterações' : '+ Registrar no histórico'}</button>
+                {historicoForm.id > 0 && <button type="button" onClick={() => novoHistorico(imovel)}>Cancelar edição</button>}
+              </div>
+            </form>
+            {itens.length === 0 ? <p className="muted">Nenhuma ação registrada ainda para este imóvel.</p> : (
+              <ol className="historico-timeline">
+                {itens.map((item) => (
+                  <li key={String(item.id)}>
+                    <time>{formatarData(item.data_evento ?? item.created_at)}</time>
+                    <div>
+                      <strong>{String(item.titulo ?? item.acao ?? 'Ação registrada')}</strong>
+                      {item.detalhe ? <p>{String(item.detalhe)}</p> : null}
+                      <span className="muted">{String(item.origem ?? 'automatico') === 'manual' ? 'Registro manual' : 'Registro automático'}{item.usuario_nome ? ` • ${String(item.usuario_nome)}` : ''}</span>
+                      <span className="acao-linha mt-8">
+                        <button type="button" className="btn-sm" onClick={() => editarHistorico(item)}>Editar data/descrição</button>
+                        <button type="button" className="btn-sm btn-danger" onClick={() => void removerHistorico(item)}>Excluir</button>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // --- Atalhos "+ Novo…"  (UX SaaS): abrem o fluxo existente já no
+  // formulário certo, com contexto preenchido e foco no campo. Nada
+  // aqui salva, envia convite/cobrança ou liga lembrete sozinho. ---
+  function irParaFormulario(id: string, campo?: string) {
+    window.setTimeout(() => {
+      const alvo = document.getElementById(id)
+      alvo?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const campoEl = campo
+        ? document.querySelector<HTMLElement>(`#${id} [name="${campo}"]`)
+        : alvo?.querySelector<HTMLElement>('input:not([type="checkbox"]):not([type="file"]), select, textarea')
+      window.setTimeout(() => campoEl?.focus({ preventScroll: true }), 350)
+    }, 60)
+  }
+  function abrirNovoImovel(proprietario = '') {
+    cancelarEdicaoImovel()
+    if (proprietario) setImovel({ ...IMOVEL_VAZIO, proprietario_nome: proprietario })
+    setAba('Imóveis'); irParaFormulario('form-imovel', proprietario ? 'titulo' : undefined)
+  }
+  function abrirNovoProprietario(nome = '') {
+    // Proprietário nasce ligado ao imóvel/contrato: abre o cadastro do
+    // imóvel com o campo do proprietário em foco (sem entidade solta).
+    cancelarEdicaoImovel()
+    setImovel({ ...IMOVEL_VAZIO, proprietario_nome: nome })
+    setAba('Imóveis'); irParaFormulario('form-imovel', 'proprietario_nome')
+  }
+  function abrirNovoCondominio(imovelExistente?: Row) {
+    if (imovelExistente) { setAba('Imóveis'); editarImovel(imovelExistente); irParaFormulario('form-imovel', 'condominio'); return }
+    cancelarEdicaoImovel(); setAba('Imóveis'); irParaFormulario('form-imovel', 'condominio')
+  }
+  function abrirNovoContrato(contexto: Partial<NovoContrato> = {}) {
+    limparContrato(); setNovoContrato({ ...CONTRATO_VAZIO, ...contexto })
+    setAba('Contratos'); irParaFormulario('form-contrato', contexto.inquilino_nome ? 'imovel_id' : contexto.locador_nome ? 'imovel_id' : undefined)
+  }
+  function abrirNovoInquilino(nome = '') { abrirNovoContrato(nome ? { inquilino_nome: nome } : {}) }
+  function abrirNovaConta(contratoId = '') {
+    setEditandoContaId(null)
+    setNovaConta({ contrato_id: contratoId, tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO(), status: 'pendente', parte_inquilina: 0, parte_proprietario: 0, observacao: '' })
+    setAba('Consumo'); irParaFormulario('form-conta-consumo')
+  }
+  function abrirNovaContaCondominio(contratoId = '') {
+    setAvulsa({ contrato_id: contratoId, tipo: 'condominio', descricao: 'Condomínio', valor: 0, vencimento: hojeISO() })
+    setAba('Financeiro'); irParaFormulario('form-cobranca-avulsa', 'valor')
+  }
+  function abrirNovoChamado(contratoId = '') {
+    setNovaDemanda({ contrato_id: contratoId, tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '' })
+    setAba('Demandas'); irParaFormulario('form-demanda')
+  }
+  function abrirNovoDocumento(contrato?: Row) {
+    if (contrato) { setAnexoContratoId(String(contrato.id)); setAnexoInquilino(String(contrato.inquilino_nome ?? '')) }
+    setAba('Anexos'); irParaFormulario('form-anexo')
+  }
+  function abrirNovoLaudo(tipo: 'entrada' | 'saida' = 'entrada') {
+    setAba('Laudos de vistoria'); irParaFormulario(`laudo-${tipo}`)
+  }
+
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -2761,7 +2905,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h2>Olá, <span>{perfil.nome}</span></h2>
               <p>Sua operação de administração em um só lugar: agenda, carteira, contratos e financeiro.</p>
             </div>
-            <div className="dashboard-actions">
+            <div className="dashboard-actions add-actions" aria-label="Adicionar">
+              <button type="button" className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
+              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoProprietario()}>+ Novo proprietário</button>
+              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoInquilino()}>+ Novo inquilino</button>
+              <button type="button" className="btn-add btn-add-sec" onClick={() => abrirNovoCondominio()}>+ Novo condomínio</button>
               <button type="button" onClick={() => setAba('Clientes')}>Buscar cliente ou imóvel</button>
               <button type="button" className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
             </div>
@@ -2829,7 +2977,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <div className="painel painel-fluxo">
             <h3>Fluxo rápido</h3>
             <p className="muted">Novo negócio: suba os PDFs em lote, revise uma vez e abra a pasta em Clientes. Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong>. Cadastrar ou editar não envia convite, cobrança nem notificação.</p>
-            <div className="acao-linha">
+            <div className="acao-linha add-actions">
+              <button className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
+              <button className="btn-add btn-add-sec" onClick={() => abrirNovoContrato()}>+ Novo contrato</button>
+              <button className="btn-add btn-add-sec" onClick={() => abrirNovaConta()}>+ Nova conta</button>
+              <button className="btn-add btn-add-sec" onClick={() => abrirNovoChamado()}>+ Novo chamado</button>
               <button className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
               <button onClick={() => setAba('Clientes')}>Abrir clientes</button>
               <button onClick={() => setAba('Agenda')}>Ver agenda</button>
@@ -2969,7 +3121,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         <section>
           <h2 className="page-title">Clientes</h2>
           <p className="muted">Proprietários e inquilinos reunidos automaticamente a partir dos contratos. Clique em uma pessoa para abrir a pasta completa. Nada aqui envia mensagem, convite ou cobrança.</p>
-          <div className="acao-linha">
+          <div className="acao-linha add-actions">
+            <button className="btn-add" onClick={() => abrirNovoProprietario()}>+ Novo proprietário</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoInquilino()}>+ Novo inquilino</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoCondominio()}>+ Novo condomínio</button>
             <button className="btn-gold" onClick={() => setAba('Anexos')}>Cadastrar negócio em lote</button>
             <span className="muted">Suba locação, administração, intermediação e termo de uma vez.</span>
           </div>
@@ -3007,12 +3163,15 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                       <strong>{String(i.titulo)}</strong> — {String(i.endereco)} — condomínio vence dia {Number(i.condominio_dia_vencimento ?? 10)}; IPTU {formatarReais(Number(i.iptu_mensal ?? 0))} em {rotuloMesesIptu(i.iptu_meses)}
                       <span className="acao-linha mt-8">
                         <button className="btn-sm" onClick={() => { setAba('Imóveis'); editarImovel(i) }}>Editar imóvel</button>
+                        <button className="btn-sm btn-add-inline" onClick={() => abrirNovoCondominio(i)}>+ Condomínio</button>
+                        <button className="btn-sm btn-add-inline" onClick={() => abrirNovoContrato({ imovel_id: String(i.id), locador_nome: String(i.proprietario_nome ?? '') })}>+ Novo contrato</button>
                         <button className="btn-sm btn-danger" onClick={() => void excluirImovel(i)}>Excluir imóvel</button>
                       </span>
                     </li>
                   ))}
                 </ul>
               )}
+              {clienteDetalhe.imoveis.map((i) => <div key={`hist-${String(i.id)}`}>{HistoricoImovel({ imovel: i })}</div>)}
               <h3>Contratos</h3>
               {clienteDetalhe.contratos.length === 0 ? <p className="muted">Nenhum contrato vinculado.</p> : (
                 <ul className="section-list">
@@ -3072,7 +3231,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                 </ul>
               )}
-              <div className="acao-linha">
+              <div className="acao-linha add-actions">
+                <button className="btn-add btn-add-sec" onClick={() => abrirNovoChamado(clienteDetalhe.contratos.find((c) => ehLocacao(c)) ? String(clienteDetalhe.contratos.find((c) => ehLocacao(c))!.id) : '')}>+ Novo chamado</button>
+                <button className="btn-add btn-add-sec" onClick={() => abrirNovaConta(clienteDetalhe.contratos.find((c) => ehLocacao(c)) ? String(clienteDetalhe.contratos.find((c) => ehLocacao(c))!.id) : '')}>+ Nova conta</button>
+                <button className="btn-add btn-add-sec" onClick={() => abrirNovoDocumento(clienteDetalhe.contratos.find((c) => ehLocacao(c)))}>+ Novo documento</button>
                 <button onClick={() => setAba('Chamados')}>Manutenção</button>
                 <button onClick={() => setAba('Consumo')}>Contas de consumo</button>
                 <button onClick={() => setAba('Documentos & Relatórios')}>Documentos e contas</button>
@@ -3088,7 +3250,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Imóveis' && (
         <section>
-          <h2 className="page-title">Imóveis</h2>
+          <div className="page-head"><h2 className="page-title">Imóveis</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoProprietario()}>+ Novo proprietário</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoCondominio()}>+ Novo condomínio</button>
+          </div></div>
           <p className="muted">Cadastre cada imóvel com o tipo certo — apartamento, casa, galpão, terreno… Depois do imóvel, o próximo passo é o contrato, na aba Contratos.</p>
           <Tabela linhas={imoveis} colunas={['id', 'titulo', 'tipo', 'endereco', 'proprietario_nome', 'aluguel', 'condominio', 'iptu_mensal', 'area_privativa', 'ativo', 'status']} vazio="Nenhum imóvel cadastrado. Use o formulário abaixo para cadastrar o primeiro."
             acoes={(i) => (
@@ -3097,24 +3263,28 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   <input type="checkbox" checked={i.ativo !== false} onChange={() => void alternarAtivoImovel(i)} /> Ativo
                 </label>
                 <button className="btn-sm" onClick={() => editarImovel(i)}>Editar</button>
+                <button className="btn-sm btn-add-inline" onClick={() => abrirNovoCondominio(i)}>+ Condomínio</button>
+                <button className="btn-sm btn-add-inline" onClick={() => abrirNovoContrato({ imovel_id: String(i.id), locador_nome: String(i.proprietario_nome ?? '') })}>+ Contrato</button>
+                <button className="btn-sm" onClick={() => setHistoricoImovelId(historicoImovelId === Number(i.id) ? null : Number(i.id))}>Histórico</button>
                 <button className="btn-sm btn-danger" onClick={() => void excluirImovel(i)}>Excluir</button>
               </>
             )}
           />
+          {imoveis.filter((i) => Number(i.id) === historicoImovelId).map((i) => <div key={`hist-imovel-${String(i.id)}`}>{HistoricoImovel({ imovel: i })}</div>)}
           <h3 id="form-imovel">{editandoImovelId ? 'Editar imóvel' : 'Cadastrar imóvel'}</h3>
-          <form onSubmit={salvarImovel} className="form-grid">
+          <form onSubmit={salvarImovel} className="form-grid form-premium">
             <label>Tipo do imóvel
               <select value={imovel.tipo} onChange={(e) => setImovel({ ...imovel, tipo: e.target.value })}>
                 {TIPOS_IMOVEL.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
               </select>
             </label>
-            <label>Título <input required placeholder="Ex.: Ap. 307 — Residencial Algodoeiro" value={imovel.titulo} onChange={(e) => setImovel({ ...imovel, titulo: e.target.value })} /></label>
+            <label>Título <input name="titulo" required placeholder="Ex.: Ap. 307 — Residencial Algodoeiro" value={imovel.titulo} onChange={(e) => setImovel({ ...imovel, titulo: e.target.value })} /></label>
             <label>Endereço <input required placeholder="Rua, número e complemento" value={imovel.endereco} onChange={(e) => setImovel({ ...imovel, endereco: e.target.value })} /></label>
             <label>Bairro <input placeholder="Bairro (opcional)" value={imovel.bairro} onChange={(e) => setImovel({ ...imovel, bairro: e.target.value })} /></label>
             <label>Cidade <input required value={imovel.cidade} onChange={(e) => setImovel({ ...imovel, cidade: e.target.value })} /></label>
-            <label>Proprietário <input required placeholder="Nome do proprietário" value={imovel.proprietario_nome} onChange={(e) => setImovel({ ...imovel, proprietario_nome: e.target.value })} /></label>
+            <label>Proprietário <input name="proprietario_nome" required placeholder="Nome do proprietário" value={imovel.proprietario_nome} onChange={(e) => setImovel({ ...imovel, proprietario_nome: e.target.value })} /></label>
             <label>Aluguel mensal (R$) <input type="number" min={0} step="0.01" value={imovel.aluguel || ''} onChange={(e) => setImovel({ ...imovel, aluguel: Number(e.target.value) || 0 })} /></label>
-            <label>Condomínio mensal (R$ — 0 se não tiver) <input type="number" min={0} step="0.01" value={imovel.condominio || ''} onChange={(e) => setImovel({ ...imovel, condominio: Number(e.target.value) || 0 })} /></label>
+            <label>Condomínio mensal (R$ — 0 se não tiver) <input name="condominio" type="number" min={0} step="0.01" value={imovel.condominio || ''} onChange={(e) => setImovel({ ...imovel, condominio: Number(e.target.value) || 0 })} /></label>
             <label>Dia de vencimento do condomínio (1 a 28) <input type="number" min={1} max={28} step={1} value={imovel.condominio_dia_vencimento} onChange={(e) => setImovel({ ...imovel, condominio_dia_vencimento: Number(e.target.value) || 10 })} /></label>
             <label>IPTU por parcela (R$) <input type="number" min={0} step="0.01" value={imovel.iptu_mensal || ''} onChange={(e) => setImovel({ ...imovel, iptu_mensal: Number(e.target.value) || 0 })} /></label>
             <label>Meses do IPTU (números separados por vírgula) <input placeholder="Ex.: 2,3,4,5,6,7,8,9,10,11" value={imovel.iptu_meses} onChange={(e) => setImovel({ ...imovel, iptu_meses: e.target.value })} /></label>
@@ -3125,7 +3295,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Vagas de garagem (se tiver) <input type="number" min={0} step={1} value={imovel.vagas_garagem || ''} onChange={(e) => setImovel({ ...imovel, vagas_garagem: Number(e.target.value) || 0 })} /></label>
             <label>Matrícula (opcional) <input placeholder="Nº da matrícula" value={imovel.matricula} onChange={(e) => setImovel({ ...imovel, matricula: e.target.value })} /></label>
             <label>Observação <input placeholder="Detalhes do imóvel (opcional)" value={imovel.observacao} onChange={(e) => setImovel({ ...imovel, observacao: e.target.value })} /></label>
-            <button type="submit">{editandoImovelId ? 'Salvar alterações' : 'Salvar imóvel'}</button>{editandoImovelId && <button type="button" onClick={cancelarEdicaoImovel}>Cancelar edição</button>}
+            <div className="form-actions"><button type="submit">{editandoImovelId ? 'Salvar alterações' : 'Salvar imóvel'}</button>{editandoImovelId && <button type="button" onClick={cancelarEdicaoImovel}>Cancelar edição</button>}</div>
           </form>
         </section>
       )}
@@ -3134,7 +3304,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Contratos' && (
         <section>
-          <h2 className="page-title">Contratos</h2>
+          <div className="page-head"><h2 className="page-title">Contratos</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoContrato()}>+ Novo contrato</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoProprietario()}>+ Novo proprietário</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoInquilino()}>+ Novo inquilino</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
+          </div></div>
           <p className="muted">O contrato liga o imóvel à inquilina e ao proprietário. O código do portal é criado sozinho no cadastro — é com ele que a inquilina entra no Portal.</p>
           <Tabela
             linhas={contratos}
@@ -3238,11 +3413,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           )}
           <h3 id="form-contrato">{editandoContratoId ? 'Editar contrato' : 'Cadastrar contrato'}</h3>
           {imoveis.length === 0 ? (
-            <p className="muted">Nenhum imóvel cadastrado ainda — cadastre um na aba Imóveis antes do contrato.</p>
+            <p className="muted">Nenhum imóvel cadastrado ainda. <button type="button" className="btn-add" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button></p>
           ) : (
-          <form onSubmit={salvarContrato} className="form-grid">
+          <form onSubmit={salvarContrato} className="form-grid form-premium">
             <label>Imóvel
-              <select required value={novoContrato.imovel_id} onChange={(e) => setNovoContrato({ ...novoContrato, imovel_id: e.target.value })}>
+              <select name="imovel_id" required value={novoContrato.imovel_id} onChange={(e) => setNovoContrato({ ...novoContrato, imovel_id: e.target.value })}>
                 <option value="">Escolha o imóvel…</option>
                 {imoveis.map((i) => <option key={i.id as number} value={String(i.id)}>{String(i.titulo)} — {rotuloTipoImovel(i.tipo)} — {formatarReais(Number(i.aluguel))}</option>)}
               </select>
@@ -3255,10 +3430,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <p className="muted">Um imóvel pode ter os 3 ao mesmo tempo: locação, administração e intermediação. Só a locação gera cobranças, lembretes e código do Portal; administração e intermediação são só documentos.</p>
             <label className="check"><input type="checkbox" checked={novoContrato.ativo} onChange={(e) => setNovoContrato({ ...novoContrato, ativo: e.target.checked })} /> Ativo — ligue na entrega das chaves</label>
             <p className="muted">Desligado, o contrato nasce como "aguardando chaves": não gera cobranças nem lembretes. Ligue aqui (ou no interruptor da lista) no dia das chaves.</p>
-            <label>Inquilina (nome completo) <input required placeholder="Nome da inquilina" value={novoContrato.inquilino_nome} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_nome: e.target.value })} /></label>
+            <label>Inquilina (nome completo) <input name="inquilino_nome" required placeholder="Nome da inquilina" value={novoContrato.inquilino_nome} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_nome: e.target.value })} /></label>
             <label>E-mail da inquilina <input type="email" placeholder="Para os lembretes de vencimento" value={novoContrato.inquilino_email} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_email: e.target.value })} /></label>
             <label>Contato da inquilina <input placeholder="Telefone / WhatsApp" value={novoContrato.inquilino_contato} onChange={(e) => setNovoContrato({ ...novoContrato, inquilino_contato: e.target.value })} /></label>
-            <label>Proprietário (nome completo) <input required placeholder="Nome do proprietário" value={novoContrato.locador_nome} onChange={(e) => setNovoContrato({ ...novoContrato, locador_nome: e.target.value })} /></label>
+            <label>Proprietário (nome completo) <input name="locador_nome" required placeholder="Nome do proprietário" value={novoContrato.locador_nome} onChange={(e) => setNovoContrato({ ...novoContrato, locador_nome: e.target.value })} /></label>
             <label>Início do contrato <input required type="date" value={novoContrato.inicio} onChange={(e) => setNovoContrato({ ...novoContrato, inicio: e.target.value })} /></label>
             <label>Fim do contrato <input required type="date" value={novoContrato.fim} onChange={(e) => setNovoContrato({ ...novoContrato, fim: e.target.value })} /></label>
             <label>Dia do vencimento (1 a 28) <input required type="number" min={1} max={28} step={1} value={novoContrato.dia_vencimento} onChange={(e) => setNovoContrato({ ...novoContrato, dia_vencimento: Number(e.target.value) || 12 })} /></label>
@@ -3278,7 +3453,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Taxa a partir do aluguel nº <input type="number" min={1} step={1} value={novoContrato.taxa_a_partir_do_aluguel} onChange={(e) => setNovoContrato({ ...novoContrato, taxa_a_partir_do_aluguel: Number(e.target.value) || 2 })} /></label>
             <label className="check"><input type="checkbox" checked={novoContrato.lembretes_ativos} onChange={(e) => setNovoContrato({ ...novoContrato, lembretes_ativos: e.target.checked })} /> Enviar lembretes de vencimento por e-mail para a inquilina (quando o envio automático estiver ligado)</label>
             <label>Observação <textarea rows={2} placeholder="Detalhes do contrato (opcional)" value={novoContrato.observacao} onChange={(e) => setNovoContrato({ ...novoContrato, observacao: e.target.value })} /></label>
-            <div className="acao-linha">
+            <div className="form-actions">
               <button type="submit">{editandoContratoId ? 'Salvar alterações' : 'Salvar contrato'}</button>
               <button type="button" onClick={limparContrato}>{editandoContratoId ? 'Cancelar edição' : 'Limpar'}</button>
             </div>
@@ -3287,7 +3462,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           )}
           <h3>Reajustar aluguel pelo IPCA (anual)</h3>
           <p className="muted">Digite o IPCA acumulado do período (veja o índice oficial). O valor novo passa a valer nas próximas cobranças.</p>
-          <form onSubmit={aplicarReajuste} className="form-narrow">
+          <form onSubmit={aplicarReajuste} className="form-narrow form-premium">
             <label>Contrato
               <select value={reajusteContratoId} onChange={(e) => setReajusteContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
@@ -3305,14 +3480,17 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Anexos' && (
         <section>
-          <h2 className="page-title">Anexos de contrato</h2>
+          <div className="page-head"><h2 className="page-title">Anexos de contrato</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoDocumento()}>+ Novo documento</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoLaudo('entrada')}>+ Novo laudo</button>
+          </div></div>
           <p className="muted">Pasta da inquilina: só você (administração) vê estes arquivos. Nem o proprietário, nem a inquilina, nem o Portal veem os anexos. O PDF é lido neste aparelho — nada vai para serviços externos.</p>
           {!anexosProntos && (
             <p className="erro-box">A pasta de anexos ainda não foi criada no banco — rode a migration 0005 no Supabase (SQL Editor). Enquanto isso, a leitura do PDF abaixo continua funcionando, mas o arquivo não será guardado.</p>
           )}
-          <h3>Cadastrar negócio em lote</h3>
+          <h3 id="form-anexo">Cadastrar negócio em lote</h3>
           <p className="muted">Selecione de uma vez locação, administração, intermediação e termo — ou marque os anexos já guardados abaixo. O sistema mescla, mostra divergências e só salva quando você confirmar. Lembretes nascem desligados; nenhum convite, cobrança ou notificação é enviado.</p>
-          <form onSubmit={(e) => void enviarELerAnexo(e)} className="form-grid">
+          <form onSubmit={(e) => void enviarELerAnexo(e)} className="form-grid form-premium">
             <label>Tipo do documento
               <select value={anexoTipo} onChange={(e) => setAnexoTipo(e.target.value as TipoAnexo)}>
                 <option value="locacao">Locação</option>
@@ -3394,7 +3572,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 </table>
               </div>
               <p className="muted">A intermediação vira contrato documental vinculado; comissão/divisão fora do contrato deve ficar na observação abaixo para não se perder.</p>
-              <div className="form-grid">
+              <div className="form-grid form-premium">
                 <label>Proprietário(s) <input value={loteProprietarios} onChange={(e) => setLoteProprietarios(e.target.value)} placeholder="Ex.: Claudio Cantoni e Laís Letícia Martins Cantoni" /></label>
                 <label>E-mail da inquilina (só cadastro; não envia nada) <input type="email" value={loteEmailInquilina} onChange={(e) => setLoteEmailInquilina(e.target.value)} /></label>
                 <label>Contato da inquilina <input value={loteContatoInquilina} onChange={(e) => setLoteContatoInquilina(e.target.value)} placeholder="Telefone / WhatsApp" /></label>
@@ -3455,7 +3633,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Laudos de vistoria' && (
         <section>
-          <h2 className="page-title">Laudos de vistoria</h2>
+          <div className="page-head"><h2 className="page-title">Laudos de vistoria</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoLaudo('entrada')}>+ Novo laudo de entrada</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovoLaudo('saida')}>+ Novo laudo de saída</button>
+          </div></div>
           <p className="muted">Entrada e saída em campinhos separados, por contrato de locação. Tudo editável: data, assinatura, prazo e contestação da entrada, itens contestados e o PDF de cada laudo. A saída fica vazia/futura até a entrega do imóvel. Salvar aqui não envia nada para a inquilina.</p>
           {!laudosProntos && (
             <p className="erro-box">A tabela de laudos ainda não foi criada no banco — rode a migration 0015 no Supabase (SQL Editor). Os campinhos abaixo já mostram o formato; o salvamento libera após a migration.</p>
@@ -3476,7 +3657,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                     const anexoAtual = anexos.find((a) => String(a.id) === form.anexo_id)
                     const tipoAnexo = tipo === 'entrada' ? 'laudo_entrada' : 'laudo_saida'
                     return (
-                      <div key={tipo} className="painel laudo-card">
+                      <div key={tipo} id={`laudo-${tipo}`} className="painel laudo-card">
                         <h3>{tipo === 'entrada' ? 'Laudo de entrada' : 'Laudo de saída'}</h3>
                         <p className="muted">{tipo === 'entrada'
                           ? 'Vistoria de entrada assinada, prazo de contestação e itens contestados.'
@@ -3541,7 +3722,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Financeiro' && (
         <section>
-          <h2 className="page-title">Financeiro</h2>
+          <div className="page-head"><h2 className="page-title">Financeiro</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => { setAba('Financeiro'); irParaFormulario('form-cobranca-avulsa') }}>+ Nova cobrança</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovaContaCondominio()}>+ Novo condomínio</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovaConta()}>+ Nova conta</button>
+          </div></div>
           <p className="muted">Aqui nascem as cobranças do mês, a baixa quando o aluguel entra e o demonstrativo do locador. O aluguel é pago direto ao locador — a administração só controla.</p>
           <Tabela
             linhas={cobrancas}
@@ -3591,7 +3776,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p><button onClick={() => void gerarCobrancasMes(hoje.slice(0, 7))}>Gerar cobranças do mês atual</button> — gera aluguel, condomínio (quando o imóvel tem valor) e IPTU (só se confirmado), respeita vigência e pró-rata no 1º/último mês. Para lançar o condomínio separado, use a cobrança avulsa abaixo.</p>
           <h3>Encargos de atraso (multa, juros e IPCA)</h3>
           <p className="muted">Para cobranças vencidas há mais de 1 dia (tolerância). Multa de 10%, juros de 1% ao mês pro-rata e correção pelo IPCA.</p>
-          <form onSubmit={lancarEncargos} className="form-narrow">
+          <form onSubmit={lancarEncargos} className="form-narrow form-premium">
             <label>Cobrança em atraso
               <select value={encargosCobrancaId} onChange={(e) => setEncargosCobrancaId(e.target.value)}>
                 <option value="">Escolha a cobrança…</option>
@@ -3609,9 +3794,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
             <button type="submit">Lançar encargos</button>
           </form>
-          <h3>Lançar cobrança avulsa</h3>
+          <h3 id="form-cobranca-avulsa">Lançar cobrança avulsa</h3>
           <p className="muted">Para condomínio, IPTU avulso, consumo ou qualquer outro valor do contrato.</p>
-          <form onSubmit={lancarAvulsa} className="form-narrow">
+          <form onSubmit={lancarAvulsa} className="form-narrow form-premium">
             <label>Contrato
               <select value={avulsa.contrato_id} onChange={(e) => setAvulsa({ ...avulsa, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -3628,13 +3813,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </select>
             </label>
             <label>Descrição <input required placeholder="Ex.: Condomínio de dezembro" value={avulsa.descricao} onChange={(e) => setAvulsa({ ...avulsa, descricao: e.target.value })} /></label>
-            <label>Valor (R$) <input required type="number" min={0} step="0.01" value={avulsa.valor || ''} onChange={(e) => setAvulsa({ ...avulsa, valor: Number(e.target.value) || 0 })} /></label>
+            <label>Valor (R$) <input name="valor" required type="number" min={0} step="0.01" value={avulsa.valor || ''} onChange={(e) => setAvulsa({ ...avulsa, valor: Number(e.target.value) || 0 })} /></label>
             <label>Vencimento <input required type="date" value={avulsa.vencimento} onChange={(e) => setAvulsa({ ...avulsa, vencimento: e.target.value })} /></label>
             <button type="submit">Lançar cobrança</button>
           </form>
           <h3>Demonstrativo ao locador</h3>
           <p className="muted">O aluguel é pago direto ao locador — a administração não recebe nem repassa o dinheiro. O demonstrativo mostra o que ele recebeu no mês e quanto da taxa é devido à administração (10% só a partir do 2º aluguel recebido).</p>
-          <form onSubmit={gerarDemonstrativo} className="form-narrow">
+          <form onSubmit={gerarDemonstrativo} className="form-narrow form-premium">
             <label>Contrato
               <select value={demoContratoId} onChange={(e) => setDemoContratoId(e.target.value)}>
                 <option value="">Escolha o contrato…</option>
@@ -3662,12 +3847,15 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Boletos & Pix' && (
         <section>
-          <h2 className="page-title">Boletos & Pix</h2>
+          <div className="page-head"><h2 className="page-title">Boletos & Pix</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => irParaFormulario('form-pix')}>+ Novo Pix</button>
+            <button className="btn-add btn-add-sec" onClick={() => irParaFormulario('form-conta-recebimento')}>+ Nova conta de recebimento</button>
+          </div></div>
           <p className="muted">O Pix é de verdade: o dinheiro vai direto para a conta da chave cadastrada. O boleto é simulado — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
           <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} vazio="Nenhum Pix gerado ainda." />
           <p className="aviso">Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
-          <h3>Gerar Pix (cola e QR Code)</h3>
-          <form onSubmit={gerarPix} className="form-narrow">
+          <h3 id="form-pix">Gerar Pix (cola e QR Code)</h3>
+          <form onSubmit={gerarPix} className="form-narrow form-premium">
             <label>Cobrança (opcional — preenche o valor)
               <select value={pixForm.cobranca_id} onChange={(e) => escolherCobrancaPix(e.target.value)}>
                 <option value="">Avulso (sem cobrança)</option>
@@ -3696,10 +3884,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button type="submit">Gerar Pix + QR Code</button>
           </form>
           {qr && <div><img src={qr} alt="QR Code Pix" width={220} /><p><button onClick={() => baixarDataUrl(qr, 'pix-qrcode.png')}>Baixar QR Code (PNG)</button></p></div>}
-          <h3>Contas de recebimento</h3>
+          <h3 id="form-conta-recebimento">Contas de recebimento</h3>
           <p className="muted">Contas dos proprietários para receber o Pix. Cadastre uma vez e use sempre que gerar o Pix.</p>
           <Tabela linhas={contasRecebimento} colunas={['proprietario_nome', 'rotulo', 'banco', 'agencia', 'conta', 'tipo_conta', 'titular_nome', 'padrao']} vazio="Nenhuma conta cadastrada. Cadastre a conta do proprietário abaixo." />
-          <form onSubmit={salvarConta} className="form-narrow">
+          <form onSubmit={salvarConta} className="form-narrow form-premium">
             <label>Proprietário <input required placeholder="Nome do proprietário" value={contaForm.proprietario_nome} onChange={(e) => setContaForm({ ...contaForm, proprietario_nome: e.target.value })} /></label>
             <label>Rótulo da conta <input required placeholder="Ex.: Conta do Claudio — Banco do Brasil" value={contaForm.rotulo} onChange={(e) => setContaForm({ ...contaForm, rotulo: e.target.value })} /></label>
             <label>Banco <input required placeholder="Nome do banco" value={contaForm.banco} onChange={(e) => setContaForm({ ...contaForm, banco: e.target.value })} /></label>
@@ -3729,7 +3917,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Chamados' && (
         <section>
-          <h2 className="page-title">Chamados</h2>
+          <div className="page-head"><h2 className="page-title">Chamados</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoChamado()}>+ Novo chamado</button>
+          </div></div>
           <p className="muted">A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p>
           <Tabela
             linhas={chamados}
@@ -3773,10 +3963,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Demandas' && (
         <section>
-          <h2 className="page-title">Demandas</h2>
+          <div className="page-head"><h2 className="page-title">Demandas</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovoChamado()}>+ Nova demanda</button>
+          </div></div>
           <p className="muted">Toda demanda vira um chamado com protocolo. A administração recebe, classifica de quem é a responsabilidade (arts. 22/23 da Lei do Inquilinato) e direciona ao responsável — não orça, não contrata e não gerencia obra, nem para orçamentos.</p>
-          <h3>Registrar demanda</h3>
-          <form onSubmit={registrarDemanda} className="form-narrow">
+          <h3 id="form-demanda">Registrar demanda</h3>
+          <form onSubmit={registrarDemanda} className="form-narrow form-premium">
             <label>Contrato
               <select required value={novaDemanda.contrato_id} onChange={(e) => setNovaDemanda({ ...novaDemanda, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -3821,7 +4013,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Consumo' && (
         <section>
-          <h2 className="page-title">Consumo</h2>
+          <div className="page-head"><h2 className="page-title">Consumo</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => abrirNovaConta()}>+ Nova conta</button>
+            <button className="btn-add btn-add-sec" onClick={() => abrirNovaContaCondominio()}>+ Novo condomínio</button>
+          </div></div>
           <p className="muted">Contas de luz, água e gás do imóvel, editáveis, com divisão entre inquilina e proprietário. Só lance cobrança quando for repassar; conta “não receber” fica só como registro.</p>
           <Tabela
             linhas={consumo}
@@ -3838,7 +4033,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           <h3 id="form-conta-consumo">{editandoContaId ? 'Editar conta de consumo' : 'Registrar conta de consumo'}</h3>
-          <form onSubmit={registrarContaConsumo} className="form-narrow">
+          <form onSubmit={registrarContaConsumo} className="form-narrow form-premium">
             <label>Contrato
               <select required value={novaConta.contrato_id} onChange={(e) => setNovaConta({ ...novaConta, contrato_id: e.target.value })}>
                 <option value="">Escolha o contrato…</option>
@@ -3939,7 +4134,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </p>
           <p className="muted">O teste manda a prévia acima para adm.lucasimoveisx@gmail.com. “Enviar lembretes de hoje” dispara a rotina do dia agora, sem esperar as 09:00 — e só funciona com o geral ligado.</p>
           <h3>Ajustes do lembrete</h3>
-          <form onSubmit={salvarConfigLembretes} className="form-narrow">
+          <form onSubmit={salvarConfigLembretes} className="form-narrow form-premium">
             <label>Dias antes do vencimento <input type="number" min={0} step={1} value={configForm.dias_antes} onChange={(e) => setConfigForm({ ...configForm, dias_antes: Number(e.target.value) || 0 })} /></label>
             <label className="check"><input type="checkbox" checked={configForm.enviar_no_dia} onChange={(e) => setConfigForm({ ...configForm, enviar_no_dia: e.target.checked })} /> Enviar também no dia do vencimento</label>
             <label>Dias depois do vencimento <input type="number" min={0} step={1} value={configForm.dias_depois} onChange={(e) => setConfigForm({ ...configForm, dias_depois: Number(e.target.value) || 0 })} /></label>
@@ -3969,11 +4164,15 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Gerenciador de acessos' && (
         <section>
-          <h2 className="page-title">Gerenciador de acessos</h2>
+          <div className="page-head"><h2 className="page-title">Gerenciador de acessos</h2><div className="add-actions">
+            <button className="btn-add" onClick={() => { setNovoConvite({ ...novoConvite, papel: 'locador' }); irParaFormulario('form-convite') }}>+ Novo proprietário</button>
+            <button className="btn-add btn-add-sec" onClick={() => { setNovoConvite({ ...novoConvite, papel: 'inquilino' }); irParaFormulario('form-convite') }}>+ Novo inquilino</button>
+            <button className="btn-add btn-add-sec" onClick={() => irParaFormulario('form-convite')}>+ Novo convite</button>
+          </div></div>
           <p className="muted">Todos os acessos num só lugar: quem entra, com qual papel, se está ativo e quando entrou pela última vez. Daqui você reenvia convite, reenvia o e-mail de redefinição de senha e ativa ou desativa um acesso — sem precisar abrir outra tela.</p>
-          <h3>Gerar convite — a pessoa cria a própria conta</h3>
+          <h3 id="form-convite">Gerar convite — a pessoa cria a própria conta</h3>
           <p className="muted">Você não precisa criar a conta de ninguém: gere o código, mande o link, e a pessoa cria e-mail e senha sozinha. O código vale 7 dias e só pode ser usado uma vez.</p>
-          <form onSubmit={gerarConvite} className="form-narrow">
+          <form onSubmit={gerarConvite} className="form-narrow form-premium">
             <label>
               Papel
               <select value={novoConvite.papel} onChange={(e) => setNovoConvite({ ...novoConvite, papel: e.target.value as Papel })}>
@@ -4056,8 +4255,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       {aba === 'Auditoria' && (
         <section>
           <h2 className="page-title">Auditoria</h2>
-          <p className="muted">Tudo o que foi feito no sistema, em ordem — criação, baixa, reajuste, convites e mais.</p>
-          <Tabela linhas={auditoria} colunas={['acao', 'entidade', 'usuario_nome', 'detalhe', 'created_at']} vazio="Nenhuma ação registrada ainda." />
+          <p className="muted">Histórico geral e por imóvel. Na pasta do cliente ou em Imóveis, abra o histórico para corrigir data, título e descrição.</p>
+          <Tabela linhas={auditoria} colunas={['data_evento', 'titulo', 'acao', 'entidade', 'imovel_id', 'usuario_nome', 'detalhe', 'origem']} vazio="Nenhuma ação registrada ainda." />
         </section>
       )}
 
