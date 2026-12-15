@@ -608,6 +608,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [menuNovoAberto, setMenuNovoAberto] = useState(false)
   const [pendenciasLimite, setPendenciasLimite] = useState(6)
   const [pendenciaAberta, setPendenciaAberta] = useState('')
+  const [pendenciasExpandidas, setPendenciasExpandidas] = useState(false)
+  const [filtroPendencias, setFiltroPendencias] = useState<'todas' | 'manutencao' | 'registro'>('todas')
+  const [resumoExpandido, setResumoExpandido] = useState(false)
+  const [railExpandido, setRailExpandido] = useState(false)
+  const [previsaoExpandida, setPrevisaoExpandida] = useState(false)
   const [preferenciasPendencias, setPreferenciasPendencias] = useState<Row[]>([])
   const [pendenciasProntas, setPendenciasProntas] = useState(false)
   const [horaAtual] = useState(() => new Date().getHours())
@@ -2700,6 +2705,18 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     (s, c) => s + taxaAdministracao(Number(c.aluguel), Number(c.alugueis_recebidos ?? 0), Number(c.taxa_a_partir_do_aluguel ?? 2), Number(c.taxa_admin_pct ?? 10)).taxa,
     0,
   )
+  const taxaMensalPrevista = contratosLocacaoAtivos.reduce((s, c) => s + Number(c.aluguel ?? 0) * Number(c.taxa_admin_pct ?? 10) / 100, 0)
+  const contratosIntermediacao = contratosAtivos.filter((c) => String(c.tipo) === 'intermediacao')
+  const parseReaisObs = (texto: string, regex: RegExp) => { const m = texto.match(regex); return m ? Number(m[1].replace(/\./g, '').replace(',', '.')) : 0 }
+  const previsoesIntermediacao = contratosIntermediacao.map((c) => {
+    const obs = String(c.observacao ?? '')
+    const total = parseReaisObs(obs, /Valor único de R\$\s*([\d.,]+)/i) || Number(c.aluguel ?? 0)
+    const parteLucas = parseReaisObs(obs, /Lucas \(R\$\s*([\d.,]+)\)/i)
+    const vistoria = parseReaisObs(obs, /\+ R\$\s*([\d.,]+) de vistoria/i)
+    return { contrato: c, total, parteLucas, vistoria, lucasTotal: parteLucas + vistoria, fonte: obs }
+  })
+  const intermediacaoTotal = previsoesIntermediacao.reduce((s, x) => s + x.total, 0)
+  const intermediacaoLucas = previsoesIntermediacao.reduce((s, x) => s + x.lucasTotal, 0)
   // Clientes é uma visão derivada: nenhuma tabela nova, nenhuma duplicação.
   // Agrupa por inquilina e proprietário a partir de contratos, imóveis,
   // anexos, apólices, cobranças e chamados já carregados.
@@ -2841,11 +2858,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const atividadesRecentes = auditoria.slice(0, 5)
   const amanha = somarDias(hoje, 1)
   const saudacaoDia = horaAtual < 12 ? 'Bom dia' : horaAtual < 18 ? 'Boa tarde' : 'Boa noite'
-  const compromissosHoje = eventosAgendaPendentes.filter((e) => e.data === hoje)
   const compromissosAmanha = eventosAgendaPendentes.filter((e) => e.data === amanha)
   type PendenciaDashboard = {
     id: string; data: string; titulo: string; subtitulo: string; detalhe: string
-    prioridade: 'baixa' | 'media' | 'alta' | 'urgente'; aba: Aba; rotulo: string
+    prioridade: 'baixa' | 'media' | 'alta' | 'urgente'; aba: Aba; rotulo: string; grupo: 'manutencao' | 'registro'
   }
   const limitePendencias = somarDias(hoje, 30)
   const pendenciasBase: PendenciaDashboard[] = [
@@ -2856,7 +2872,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         subtitulo: [e.imovelTitulo, e.inquilinoNome].filter(Boolean).join(' • '),
         detalhe: [e.detalhes, ...(e.passos ?? [])].filter(Boolean).join('\n'),
         prioridade: e.prioridade, aba: (e.aba && (ABAS as readonly string[]).includes(e.aba) ? e.aba : 'Agenda') as Aba,
-        rotulo: e.categoria === 'chamado' ? 'Manutenção' : e.categoria === 'laudo' ? 'Laudo' : e.categoria === 'cobranca' ? 'Cobrança' : 'Agenda',
+        rotulo: e.categoria === 'chamado' ? 'Manutenção' : e.categoria === 'laudo' ? 'Registro' : e.categoria === 'cobranca' ? 'Cobrança' : 'Registro', grupo: e.categoria === 'chamado' ? 'manutencao' as const : 'registro' as const,
       })),
     ...documentosFinanceiros
       .filter((d) => String(d.data ?? '') <= limitePendencias)
@@ -2865,7 +2881,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         titulo: String(d.descricao ?? 'Conta/documento').split(' — ')[0],
         subtitulo: `${formatarReais(Number(d.valor ?? 0))} • ${String(d.competencia ?? '')}`,
         detalhe: String(d.descricao ?? ''), prioridade: String(d.data) < hoje ? 'alta' as const : 'media' as const,
-        aba: 'Documentos & Relatórios' as Aba, rotulo: 'Conta',
+        aba: 'Documentos & Relatórios' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
     ...consumo
       .filter((c) => c.status === 'pendente')
@@ -2874,7 +2890,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         titulo: `Conta de ${ROTULO_TIPO_GERAL[String(c.tipo)] ?? String(c.tipo)} pendente`,
         subtitulo: `${String(c.concessionaria ?? '')} • ${formatarReais(Number(c.valor_total ?? 0))}`,
         detalhe: String(c.observacao ?? 'Conta de consumo aguardando conferência.'), prioridade: String(c.vencimento) < hoje ? 'alta' as const : 'media' as const,
-        aba: 'Consumo' as Aba, rotulo: 'Conta',
+        aba: 'Consumo' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
     ...laudos
       .filter((l) => ['recebida', 'em_analise'].includes(String(l.contestacao_status)) || (l.prazo_contestacao && String(l.prazo_contestacao) <= limitePendencias && String(l.contestacao_status) !== 'encerrada'))
@@ -2883,7 +2899,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         titulo: `Laudo de ${String(l.tipo)} nº ${String(l.numero ?? '—')} ${String(l.status) === 'contestado' ? 'contestado' : ''}`.trim(),
         subtitulo: `Contestação: ${String(l.contestacao_status ?? '')} • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
         detalhe: [String(l.itens_contestados ?? ''), String(l.observacao ?? '')].filter(Boolean).join('\n'),
-        prioridade: 'alta' as const, aba: 'Laudos de vistoria' as Aba, rotulo: 'Laudo',
+        prioridade: 'alta' as const, aba: 'Laudos de vistoria' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
   ]
   const preferenciasPorPendencia = new Map(preferenciasPendencias.map((x) => [String(x.chave), x]))
@@ -2899,6 +2915,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       (a.ordem == null ? 999999 : a.ordem) - (b.ordem == null ? 999999 : b.ordem)
       || pesoPrioridade[a.prioridade] - pesoPrioridade[b.prioridade]
       || a.data.localeCompare(b.data) || a.titulo.localeCompare(b.titulo))
+  const pendenciasUnicas = [...new Map(pendenciasDashboard.map((x) => [x.id, x])).values()]
+  const pendenciasManutencao = pendenciasUnicas.filter((x) => x.grupo === 'manutencao')
+  const pendenciasRegistro = pendenciasUnicas.filter((x) => x.grupo === 'registro')
+  const pendenciasFiltradas = filtroPendencias === 'todas' ? pendenciasUnicas : pendenciasUnicas.filter((x) => x.grupo === filtroPendencias)
+  const tituloCurtoPendencia = (titulo: string) => titulo.replace(/^[A-Z]{2,}\d*-\d{8}-\d+\s*[—-]\s*/, '')
   async function salvarPreferenciasPendencias(itens: { chave: string; prioridade: string; ordem: number }[]) {
     setPreferenciasPendencias((atual) => {
       const mapa = new Map(atual.map((x) => [String(x.chave), x]))
@@ -3261,14 +3282,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div>
               <p className="dashboard-eyebrow">Dashboard • {mesNome}</p>
               <h2>{saudacaoDia}, <span>{perfil.nome}</span></h2>
-              <p>
-                {compromissosHoje.length > 0
-                  ? `Hoje você tem ${compromissosHoje.length} compromisso(s): ${compromissosHoje.slice(0, 2).map((e) => e.titulo).join('; ')}.`
-                  : 'Hoje não há compromisso vencendo na agenda.'}
-                {' '}{compromissosAmanha.length > 0
-                  ? `Amanhã: ${compromissosAmanha.length} compromisso(s), começando por ${compromissosAmanha[0].titulo}.`
-                  : 'Amanhã também está livre na agenda.'}
-                {agendaAtrasadas > 0 ? ` Atenção: ${agendaAtrasadas} item(ns) atrasado(s) pedem olhar primeiro.` : ''}
+              <p className="boas-vindas-curta">
+                Hoje: {pendenciasManutencao.filter((x) => x.data <= hoje).length} manutenção • {pendenciasRegistro.filter((x) => x.data <= hoje).length} registro.
+                {' '}Amanhã: {compromissosAmanha.length} compromisso(s).
+                {agendaAtrasadas > 0 ? ` ${agendaAtrasadas} atrasado(s).` : ''}
               </p>
             </div>
             <div className="dashboard-actions dashboard-actions-compactas" aria-label="Ações rápidas">
@@ -3282,21 +3299,26 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <section className="card pendencias-card" aria-label="Pendências">
             <div className="pendencias-head">
               <div>
-                <h3>Pendências</h3>
-                <p className="muted">Toque para expandir. Use ↑ ↓ para mover e defina a prioridade de cada item.</p>
+                <button type="button" className="pendencias-toggle" aria-expanded={pendenciasExpandidas} onClick={() => setPendenciasExpandidas((v) => !v)}><h3>Pendências {pendenciasExpandidas ? "▴" : "▾"}</h3></button>
+                <p className="muted">{pendenciasManutencao.length} manutenção • {pendenciasRegistro.length} registro. Toque no título para abrir.</p>
               </div>
-              <span className="pendencias-total">{pendenciasDashboard.length}</span>
+              <span className="pendencias-total">{pendenciasUnicas.length}</span>
             </div>
-            {pendenciasDashboard.length === 0 ? <p className="muted">Nenhuma pendência nos próximos 30 dias.</p> : (
+            {!pendenciasExpandidas ? null : pendenciasFiltradas.length === 0 ? <p className="muted">Nenhuma pendência neste filtro.</p> : (<>
+              <div className="pendencias-filtros" role="tablist" aria-label="Tipo de pendência">
+                {([['todas', `Todas ${pendenciasUnicas.length}`], ['manutencao', `Manutenção ${pendenciasManutencao.length}`], ['registro', `Registro ${pendenciasRegistro.length}`]] as const).map(([valor, rotulo]) => (
+                  <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(6) }}>{rotulo}</button>
+                ))}
+              </div>
               <div className="pendencias-lista">
-                {pendenciasDashboard.slice(0, pendenciasLimite).map((item, indice) => {
+                {pendenciasFiltradas.slice(0, pendenciasLimite).map((item) => { const indice = pendenciasDashboard.findIndex((x) => x.id === item.id)
                   const aberto = pendenciaAberta === item.id
                   return (
-                    <article key={item.id} className={`pendencia-item prioridade-${item.prioridade}${item.data < hoje ? ' atrasada' : ''}`}>
+                    <article key={item.id} className={`pendencia-item prioridade-${item.prioridade}${item.data < hoje ? ' atrasada' : ''}${aberto ? ' pendencia-aberta' : ''}`}>
                       <button type="button" className="pendencia-resumo" aria-expanded={aberto}
                         onClick={() => setPendenciaAberta(aberto ? '' : item.id)}>
                         <span className="pendencia-data">{item.data < hoje ? 'Atrasada' : item.data === hoje ? 'Hoje' : item.data === amanha ? 'Amanhã' : formatarData(item.data)}</span>
-                        <span className="pendencia-texto"><strong>{item.titulo}</strong>{item.subtitulo && <small>{item.subtitulo}</small>}</span>
+                        <span className="pendencia-texto"><strong>{tituloCurtoPendencia(item.titulo)}</strong>{item.subtitulo && <small>{item.subtitulo}</small>}</span>
                         <span className="pendencia-tag">{item.rotulo}</span>
                         <span aria-hidden="true">{aberto ? '▴' : '▾'}</span>
                       </button>
@@ -3320,12 +3342,27 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   )
                 })}
               </div>
-            )}
-            {pendenciasDashboard.length > 6 && (
+            </>)}
+            {pendenciasExpandidas && pendenciasFiltradas.length > 6 && (
               <button type="button" className="btn-compacto pendencias-ver-mais"
-                onClick={() => setPendenciasLimite((v) => v >= pendenciasDashboard.length ? 6 : Math.min(pendenciasDashboard.length, v + 6))}>
-                {pendenciasLimite >= pendenciasDashboard.length ? 'Ver menos' : `Ver mais (${pendenciasDashboard.length - pendenciasLimite} restantes)`}
+                onClick={() => setPendenciasLimite((v) => v >= pendenciasFiltradas.length ? 6 : Math.min(pendenciasFiltradas.length, v + 6))}>
+                {pendenciasLimite >= pendenciasFiltradas.length ? 'Ver menos' : `Ver mais (${pendenciasFiltradas.length - pendenciasLimite} restantes)`}
               </button>
+            )}
+          </section>
+          <section className="card previsao-card" aria-label="Previsão de comissão e taxa">
+            <button type="button" className="pendencias-toggle previsao-toggle" aria-expanded={previsaoExpandida} onClick={() => setPrevisaoExpandida((v) => !v)}>
+              <h3>Previsão • comissão e taxa {previsaoExpandida ? '▴' : '▾'}</h3>
+              <span>{formatarReais(intermediacaoLucas)} intermediação • {formatarReais(taxaMensalPrevista)}/mês adm.</span>
+            </button>
+            {previsaoExpandida && (
+              <div className="previsao-detalhe">
+                <p><strong>Intermediação prevista:</strong> {formatarReais(intermediacaoTotal)} total{intermediacaoLucas > 0 ? ` • sua parte registrada ${formatarReais(intermediacaoLucas)}` : ' • divisão ainda não registrada'}.</p>
+                {previsoesIntermediacao.map((x) => <p key={String(x.contrato.id)} className="muted">Contrato {String(x.contrato.id)}: total {formatarReais(x.total)}{x.parteLucas > 0 ? ` • Lucas ${formatarReais(x.parteLucas)}` : ''}{x.vistoria > 0 ? ` • vistoria ${formatarReais(x.vistoria)}` : ''}. Fonte: observação editável do contrato.</p>)}
+                <p><strong>Administração mensal prevista:</strong> {formatarReais(taxaMensalPrevista)}/mês, a partir do 2º aluguel recebido de cada contrato.</p>
+                <p><strong>Taxa já elegível agora:</strong> {formatarReais(taxaMes)}. Recebido de comissão/taxa: sem registro de baixa específico no sistema, por isso não invento valor.</p>
+                <button type="button" className="btn-sm" onClick={() => setAba('Contratos')}>Editar fonte nos contratos</button>
+              </div>
             )}
           </section>
           {imoveis.length > 0 && contratos.length === 0 && (
@@ -3337,6 +3374,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           {cobrancas.some((c) => c.status === 'pendente') && (
             <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Boletos & Pix e envie à inquilina.</p>
           )}
+          <button type="button" className="dashboard-recolher" aria-expanded={resumoExpandido} onClick={() => setResumoExpandido((v) => !v)}>Resumo, atalhos e indicadores {resumoExpandido ? '▴' : '▾'}</button>
+          {resumoExpandido && (<>
           <div className="kpi-grid">
             <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Contratos')}><p className="kpi-label">Aluguéis do mês</p><p className="kpi-value">{formatarReais(alugueisMes)}</p><p className="kpi-sub">{contratosLocacaoAtivos.length} contrato(s) de locação ativo(s)</p></button>
             <button type="button" className="kpi kpi-clicavel" onClick={() => setAba('Financeiro')}><p className="kpi-label">A receber</p><p className="kpi-value">{formatarReais(totalReceber)}</p><p className="kpi-sub">{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s)</p></button>
@@ -3457,8 +3496,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <p className="muted">Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato). Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
             </section>
           </div>
+          </>)}
           </div>
-          <aside className="dashboard-rail" aria-label="Agenda e atividades recentes">
+          <aside className={`dashboard-rail${railExpandido ? ' expandido' : ' recolhido'}`} aria-label="Agenda e atividades recentes"><button type="button" className="dashboard-recolher" aria-expanded={railExpandido} onClick={() => setRailExpandido((v) => !v)}>Agenda e atividades {railExpandido ? '▴' : '▾'}</button>
             <section className="card hoje-card">
               <p className="rail-data">Hoje • {formatarData(hoje)}</p>
               <h3>Agenda e próximos passos</h3>
