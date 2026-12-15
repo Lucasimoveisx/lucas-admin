@@ -642,13 +642,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [agendaConfig, setAgendaConfig] = useState<Row | null>(null)
   const [agendaPronta, setAgendaPronta] = useState(false)
   const [menuNovoAberto, setMenuNovoAberto] = useState(false)
-  const [pendenciasLimite, setPendenciasLimite] = useState(6)
+  const [pendenciasLimite, setPendenciasLimite] = useState(99)
   const [pendenciaAberta, setPendenciaAberta] = useState('')
-  const [pendenciasExpandidas, setPendenciasExpandidas] = useState(false)
+  const [pendenciasExpandidas, setPendenciasExpandidas] = useState(true)
   const [filtroPendencias, setFiltroPendencias] = useState<'todas' | 'manutencao' | 'registro'>('todas')
-  const [resumoExpandido, setResumoExpandido] = useState(false)
-  const [railExpandido, setRailExpandido] = useState(false)
-  const [previsaoExpandida, setPrevisaoExpandida] = useState(false)
+  const [resumoExpandido, setResumoExpandido] = useState(true)
+  const [railExpandido, setRailExpandido] = useState(true)
+  const [previsaoExpandida, setPrevisaoExpandida] = useState(true)
   const [preferenciasPendencias, setPreferenciasPendencias] = useState<Row[]>([])
   const [pendenciasProntas, setPendenciasProntas] = useState(false)
   const [horaAtual] = useState(() => new Date().getHours())
@@ -3027,6 +3027,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const pendenciasRegistro = pendenciasUnicas.filter((x) => x.grupo === 'registro')
   const pendenciasFiltradas = filtroPendencias === 'todas' ? pendenciasUnicas : pendenciasUnicas.filter((x) => x.grupo === filtroPendencias)
   const tituloCurtoPendencia = (titulo: string) => titulo.replace(/^[A-Z]{2,}\d*-\d{8}-\d+\s*[—-]\s*/, '')
+  const rotuloDestino = (valor: unknown) => DESTINOS_ACOMPANHAMENTO.find((d) => d.valor === String(valor ?? ''))?.rotulo ?? String(valor ?? 'Ainda vou direcionar')
+  const rotuloStatusAcomp = (c: Row) => STATUS_ACOMPANHAMENTO.find((x) => x.valor === statusAcompanhamentoDe(c))?.rotulo ?? statusAcompanhamentoDe(c)
+  const chamadosBoardAbertos = chamados.filter((c) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c)))
+  const chamadosBoardConcluidos = chamados.filter((c) => ['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c)))
+  const aguardandoPorDestino = [...chamadosBoardAbertos.reduce((mapa, c) => {
+    const chave = rotuloDestino(c.destino_acompanhamento)
+    mapa.set(chave, [...(mapa.get(chave) ?? []), c]); return mapa
+  }, new Map<string, Row[]>())].sort((a, b) => b[1].length - a[1].length)
   async function salvarPreferenciasPendencias(itens: { chave: string; prioridade: string; ordem: number }[]) {
     setPreferenciasPendencias((atual) => {
       const mapa = new Map(atual.map((x) => [String(x.chave), x]))
@@ -3332,7 +3340,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
           <div className="busca-global">
             <label className="sr-only" htmlFor="busca-global">Buscar imóvel, contrato, cliente, chamado ou documento</label>
-            <input id="busca-global" type="search" autoComplete="off" placeholder="Buscar imóvel, contrato, cliente, chamado ou documento…"
+            <input id="busca-global" type="search" autoComplete="off" placeholder="Buscar imóvel, cliente, chamado…"
               value={buscaGlobal}
               onChange={(e) => { setBuscaGlobal(e.target.value); setBuscaAberta(true) }}
               onFocus={() => setBuscaAberta(true)}
@@ -3401,6 +3409,53 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <button type="button" className="btn-compacto" onClick={() => setAba('Agenda')}>Agenda</button>
             </div>
           </div>
+          <div className="dash-kpis" aria-label="Indicadores da operação">
+            <button type="button" className="dash-kpi alerta" onClick={() => setAba('Chamados')}><span>Manutenção aberta</span><strong>{chamadosBoardAbertos.length}</strong><small>{pendenciasManutencao.length} pendência(s) de manutenção</small></button>
+            <button type="button" className="dash-kpi" onClick={() => setAba('Agenda')}><span>Hoje / atrasado</span><strong>{agendaHoje} / {agendaAtrasadas}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
+            <button type="button" className="dash-kpi ok" onClick={() => setAba('Chamados')}><span>Concluídos / registro</span><strong>{chamadosBoardConcluidos.length}</strong><small>{pendenciasRegistro.length} registro(s) em acompanhamento</small></button>
+            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoLucas)}</strong><small>Sua parte registrada</small></button>
+            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Administração / mês</span><strong>{formatarReais(taxaMensalPrevista)}</strong><small>A partir do 2º aluguel recebido</small></button>
+            <button type="button" className="dash-kpi" onClick={() => setAba('Financeiro')}><span>A receber</span><strong>{formatarReais(totalReceber)}</strong><small>{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s) • envio {config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</small></button>
+          </div>
+          <div className="dash-legenda" aria-label="Legenda de cores">
+            <span><i className="cor-manutencao" />Manutenção aberta</span>
+            <span><i className="cor-pendencia" />Pendência / atrasado</span>
+            <span><i className="cor-aguardando" />Aguardando retorno</span>
+            <span><i className="cor-concluido" />Concluído / registro</span>
+          </div>
+          <section className="dash-board" aria-label="Quadro da operação">
+            <div className="dash-coluna">
+              <h3>Manutenção aberta <span>{chamadosBoardAbertos.length}</span></h3>
+              {chamadosBoardAbertos.length === 0 ? <p className="muted">Nenhum chamado aberto.</p> : chamadosBoardAbertos.map((c) => (
+                <button key={String(c.id)} type="button" className="dash-item manutencao" onClick={() => setAba('Chamados')}>
+                  <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
+                  <small>{rotuloStatusAcomp(c)} • {rotuloDestino(c.destino_acompanhamento)}{c.proximo_passo ? ` • Próximo: ${String(c.proximo_passo)}` : ''}</small>
+                </button>
+              ))}
+            </div>
+            <div className="dash-coluna">
+              <h3>Aguardando quem</h3>
+              {aguardandoPorDestino.length === 0 ? <p className="muted">Nada aguardando direcionamento.</p> : aguardandoPorDestino.map(([destino, itens]) => (
+                <div key={destino} className="dash-aguardando">
+                  <p><strong>{destino}</strong><span>{itens.length}</span></p>
+                  {itens.map((c) => <button key={String(c.id)} type="button" className="dash-item compacto aguardando" onClick={() => setAba('Chamados')}><strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong><small>{rotuloStatusAcomp(c)}</small></button>)}
+                </div>
+              ))}
+            </div>
+            <div className="dash-coluna">
+              <h3>Concluídos / registro <span>{chamadosBoardConcluidos.length}</span></h3>
+              {chamadosBoardConcluidos.length === 0 ? <p className="muted">Nenhum chamado concluído ainda.</p> : chamadosBoardConcluidos.map((c) => (
+                <button key={String(c.id)} type="button" className="dash-item concluido" onClick={() => setAba('Chamados')}>
+                  <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
+                  <small>{rotuloStatusAcomp(c)}{c.observacao_acompanhamento ? ` • ${String(c.observacao_acompanhamento)}` : ''}</small>
+                </button>
+              ))}
+              <h3 className="dash-subtitulo">Agenda próxima</h3>
+              {proximosEventos.length === 0 ? <p className="muted">Nenhum próximo compromisso.</p> : proximosEventos.map((e) => (
+                <button key={e.id} type="button" className="dash-item compacto" onClick={() => setAba('Agenda')}><strong>{e.titulo}</strong><small>{formatarData(e.data)}{e.imovelTitulo ? ` • ${e.imovelTitulo}` : ''}</small></button>
+              ))}
+            </div>
+          </section>
           <div className="dashboard-layout">
           <div className="dashboard-main">
           <section className="card pendencias-card" aria-label="Pendências">
@@ -3414,7 +3469,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             {!pendenciasExpandidas ? null : pendenciasFiltradas.length === 0 ? <p className="muted">Nenhuma pendência neste filtro.</p> : (<>
               <div className="pendencias-filtros" role="tablist" aria-label="Tipo de pendência">
                 {([['todas', `Todas ${pendenciasUnicas.length}`], ['manutencao', `Manutenção ${pendenciasManutencao.length}`], ['registro', `Registro ${pendenciasRegistro.length}`]] as const).map(([valor, rotulo]) => (
-                  <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(6) }}>{rotulo}</button>
+                  <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(99) }}>{rotulo}</button>
                 ))}
               </div>
               <div className="pendencias-lista">
@@ -3450,9 +3505,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 })}
               </div>
             </>)}
-            {pendenciasExpandidas && pendenciasFiltradas.length > 6 && (
+            {pendenciasExpandidas && pendenciasFiltradas.length > 12 && (
               <button type="button" className="btn-compacto pendencias-ver-mais"
-                onClick={() => setPendenciasLimite((v) => v >= pendenciasFiltradas.length ? 6 : Math.min(pendenciasFiltradas.length, v + 6))}>
+                onClick={() => setPendenciasLimite((v) => v >= pendenciasFiltradas.length ? 12 : 99)}>
                 {pendenciasLimite >= pendenciasFiltradas.length ? 'Ver menos' : `Ver mais (${pendenciasFiltradas.length - pendenciasLimite} restantes)`}
               </button>
             )}
