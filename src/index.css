@@ -916,3 +916,41 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .busca-resultados button { grid-template-columns:72px minmax(0,1fr); }
 }
 @media print { .busca-global, .confirmacao-fundo { display:none !important; } }
+
+/* Correção prints 15/12 03:19: dashboard recolhido + formulários mobile.
+ * Causa do bug Contatos: .acao-linha era usada como linha de campos e
+ * herdava a barra fixa oval (sticky + radius 999px) das ações. */
+.boas-vindas-curta { font-size:14px; }
+.pendencias-toggle { padding:0; border:0; background:transparent; color:var(--text); text-align:left; min-height:0; }
+.pendencias-toggle h3 { margin:0; }
+.pendencias-filtros { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 10px; }
+.pendencias-filtros button { min-height:36px; padding:6px 11px; border-radius:999px; font-size:13px; font-weight:800; background:var(--surface); color:var(--text-muted); border:1px solid var(--border); }
+.pendencias-filtros button.ativo { background:var(--cyan); color:#fff; border-color:var(--cyan); }
+.pendencia-resumo { padding:8px 10px; min-height:44px; }
+.pendencia-texto strong { font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pendencia-texto small { display:none; }
+.pendencia-aberta .pendencia-texto strong { white-space:normal; }
+.dashboard-recolher { width:100%; min-height:44px; margin:0 0 12px; border-radius:14px; background:var(--surface); color:var(--text); border:1px solid var(--border); font-weight:800; text-align:left; padding:10px 14px; }
+.dashboard-rail.recolhido > section { display:none; }
+.form-premium .acao-linha { position:static; background:transparent; border:0; border-radius:0; padding:0; box-shadow:none; }
+.form-premium .acao-linha > label { flex:1 1 220px; min-width:0; }
+.form-premium label { position:static; }
+.form-premium input, .form-premium select, .form-premium textarea { border-radius:12px; }
+@media (max-width:639px) {
+  .form-premium { overflow:hidden; }
+  .form-premium .acao-linha { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+  .form-premium .acao-linha > label { width:100%; }
+  .form-premium .acao-linha:has(> button[type="submit"]) {
+    position:sticky; bottom:10px; z-index:20; display:flex; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--border); border-radius:18px;
+    padding:8px; box-shadow:0 14px 34px rgba(5,13,31,.22);
+  }
+  .form-actions { border-radius:18px; }
+  .form-actions button, .form-premium .acao-linha button[type="submit"] { border-radius:14px; }
+  .pendencia-resumo { grid-template-columns:58px minmax(0,1fr) 16px; }
+}
+.previsao-card { padding:14px 16px; }
+.previsao-toggle { width:100%; display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.previsao-toggle span { color:var(--cyan-strong); font-weight:800; font-size:13px; text-align:right; }
+.previsao-detalhe { margin-top:10px; font-size:14px; }
+@media (max-width:639px){ .previsao-toggle{align-items:flex-start;flex-direction:column;gap:4px}.previsao-toggle span{text-align:left} }
