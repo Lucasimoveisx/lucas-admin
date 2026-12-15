@@ -677,7 +677,9 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   background: linear-gradient(145deg, rgba(11,36,64,.97), rgba(5,13,31,.97));
   border-color: rgba(103,215,239,.25); color: #fff; border-radius: 20px;
 }
+.painel-fluxo h3 { color: #fff; }
 .painel-fluxo .muted { color: #a9c3d4; }
+.painel-fluxo .muted strong { color: #67d7ef; }
 .painel-fluxo button:not(.btn-gold) { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.25); }
 .auth-card { border-top: 4px solid var(--cyan); border-radius: 22px; }
 @media (max-width: 639px) {
