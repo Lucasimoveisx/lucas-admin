@@ -642,7 +642,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [agendaConfig, setAgendaConfig] = useState<Row | null>(null)
   const [agendaPronta, setAgendaPronta] = useState(false)
   const [menuNovoAberto, setMenuNovoAberto] = useState(false)
-  const [pendenciasLimite, setPendenciasLimite] = useState(99)
+  const [pendenciasLimite, setPendenciasLimite] = useState(12)
+  const [filtroImovelDash, setFiltroImovelDash] = useState('todos')
+  const [filtroCorDash, setFiltroCorDash] = useState<'todos'|'manutencao'|'aguardando'|'atrasado'|'concluido'>('todos')
+  const [filtroUrgenciaDash, setFiltroUrgenciaDash] = useState<'todas'|'urgente_alta'|'media'|'baixa'>('todas')
+  const [gruposDashAbertos, setGruposDashAbertos] = useState<Record<string, boolean>>({})
+  const [limitesGrupoDash, setLimitesGrupoDash] = useState<Record<string, number>>({})
   const [pendenciaAberta, setPendenciaAberta] = useState('')
   const [pendenciasExpandidas, setPendenciasExpandidas] = useState(true)
   const [filtroPendencias, setFiltroPendencias] = useState<'todas' | 'manutencao' | 'registro'>('todas')
@@ -3033,12 +3038,61 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const tituloCurtoPendencia = (titulo: string) => titulo.replace(/^[A-Z]{2,}\d*-\d{8}-\d+\s*[—-]\s*/, '')
   const rotuloDestino = (valor: unknown) => DESTINOS_ACOMPANHAMENTO.find((d) => d.valor === String(valor ?? ''))?.rotulo ?? String(valor ?? 'Ainda vou direcionar')
   const rotuloStatusAcomp = (c: Row) => STATUS_ACOMPANHAMENTO.find((x) => x.valor === statusAcompanhamentoDe(c))?.rotulo ?? statusAcompanhamentoDe(c)
-  const chamadosBoardAbertos = chamados.filter((c) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c)))
-  const chamadosBoardConcluidos = chamados.filter((c) => ['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c)))
-  const aguardandoPorDestino = [...chamadosBoardAbertos.reduce((mapa, c) => {
-    const chave = rotuloDestino(c.destino_acompanhamento)
-    mapa.set(chave, [...(mapa.get(chave) ?? []), c]); return mapa
-  }, new Map<string, Row[]>())].sort((a, b) => b[1].length - a[1].length)
+  // --- Dashboard escalável (10+ imóveis): resumo primeiro, detalhe por
+  // grupo. Agrupa por imóvel e por responsável, prioriza atrasado e
+  // urgente/alta, e cada grupo mostra poucos itens com "ver mais".
+  const imovelDoChamado = (c: Row) => {
+    const contrato = contratos.find((x) => Number(x.id) === Number(c.contrato_id))
+    const imovel = imoveis.find((i) => Number(i.id) === Number(contrato?.imovel_id ?? c.imovel_id))
+    return { id: imovel ? String(imovel.id) : 'sem-imovel', titulo: imovel ? String(imovel.titulo) : 'Sem imóvel vinculado' }
+  }
+  const chamadoAtrasado = (c: Row) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))
+    && [c.data_proximo_passo, c.data_agendamento].some((d) => d && String(d).slice(0, 10) < hoje)
+  const corDoChamado = (c: Row): 'manutencao' | 'aguardando' | 'atrasado' | 'concluido' => {
+    const st = statusAcompanhamentoDe(c)
+    if (['concluido', 'cancelado'].includes(st)) return 'concluido'
+    if (chamadoAtrasado(c)) return 'atrasado'
+    if (['direcionado', 'aguardando_agendamento', 'agendado', 'aguardando_peca_retorno'].includes(st)) return 'aguardando'
+    return 'manutencao'
+  }
+  const pesoUrgenciaChamado = (c: Row) => ({ urgente: 0, alta: 1, media: 2, baixa: 3 } as Record<string, number>)[String(c.prioridade ?? 'media')] ?? 2
+  const ordenarChamadosDash = (lista: Row[]) => [...lista].sort((a, b) =>
+    Number(chamadoAtrasado(b)) - Number(chamadoAtrasado(a))
+    || pesoUrgenciaChamado(a) - pesoUrgenciaChamado(b)
+    || String(a.data_proximo_passo ?? a.data_agendamento ?? '9999').localeCompare(String(b.data_proximo_passo ?? b.data_agendamento ?? '9999'))
+    || Number(a.id) - Number(b.id))
+  const chamadosBoardAbertos = ordenarChamadosDash(chamados.filter((c) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))))
+  const chamadosBoardConcluidos = ordenarChamadosDash(chamados.filter((c) => ['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))))
+  const chamadosAguardando = chamadosBoardAbertos.filter((c) => corDoChamado(c) === 'aguardando' || corDoChamado(c) === 'atrasado')
+  const chamadosAtrasados = chamadosBoardAbertos.filter(chamadoAtrasado)
+  const imoveisComChamado = [...new Map(chamados.map((c) => { const i = imovelDoChamado(c); return [i.id, i] as const })).values()]
+    .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR'))
+  const passaFiltroDash = (c: Row) => {
+    if (filtroImovelDash !== 'todos' && imovelDoChamado(c).id !== filtroImovelDash) return false
+    if (filtroCorDash !== 'todos' && corDoChamado(c) !== filtroCorDash) return false
+    if (filtroUrgenciaDash === 'urgente_alta' && pesoUrgenciaChamado(c) > 1) return false
+    if (filtroUrgenciaDash === 'media' && pesoUrgenciaChamado(c) !== 2) return false
+    if (filtroUrgenciaDash === 'baixa' && pesoUrgenciaChamado(c) !== 3) return false
+    return true
+  }
+  const abertosFiltradosDash = chamadosBoardAbertos.filter(passaFiltroDash)
+  const concluidosFiltradosDash = chamadosBoardConcluidos.filter(passaFiltroDash)
+  const agruparDash = (lista: Row[], chaveDe: (c: Row) => { id: string; titulo: string }) => {
+    const mapa = new Map<string, { id: string; titulo: string; itens: Row[] }>()
+    for (const c of lista) {
+      const chave = chaveDe(c)
+      if (!mapa.has(chave.id)) mapa.set(chave.id, { ...chave, itens: [] })
+      mapa.get(chave.id)!.itens.push(c)
+    }
+    return [...mapa.values()].sort((a, b) =>
+      b.itens.filter(chamadoAtrasado).length - a.itens.filter(chamadoAtrasado).length
+      || b.itens.length - a.itens.length || a.titulo.localeCompare(b.titulo, 'pt-BR'))
+  }
+  const abertosPorImovelDash = agruparDash(abertosFiltradosDash, imovelDoChamado)
+  const concluidosPorImovelDash = agruparDash(concluidosFiltradosDash, imovelDoChamado)
+  const aguardandoPorDestino = agruparDash(abertosFiltradosDash, (c) => ({ id: String(c.destino_acompanhamento ?? ''), titulo: rotuloDestino(c.destino_acompanhamento) }))
+  const grupoDashAberto = (chave: string, itens: Row[]) => gruposDashAbertos[chave] ?? (chamados.length <= 12 || itens.some(chamadoAtrasado))
+  const limiteGrupoDash = (chave: string) => limitesGrupoDash[chave] ?? 4
   async function salvarPreferenciasPendencias(itens: { chave: string; prioridade: string; ordem: number }[]) {
     setPreferenciasPendencias((atual) => {
       const mapa = new Map(atual.map((x) => [String(x.chave), x]))
@@ -3414,10 +3468,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
           </div>
           <div className="dash-kpis" aria-label="Indicadores da operação">
-            <button type="button" className="dash-kpi alerta" onClick={() => setAba('Chamados')}><span>Manutenção aberta</span><strong>{chamadosBoardAbertos.length}</strong><small>{pendenciasManutencao.length} pendência(s) de manutenção</small></button>
-            <button type="button" className="dash-kpi" onClick={() => setAba('Agenda')}><span>Hoje / atrasado</span><strong>{agendaHoje} / {agendaAtrasadas}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
+            <button type="button" className="dash-kpi" onClick={() => setAba('Imóveis')}><span>Imóveis administrados</span><strong>{imoveis.length}</strong><small>{imoveisAlugados} alugado(s) • {contratosLocacaoAtivos.length} locação(ões) ativa(s)</small></button>
+            <button type="button" className="dash-kpi manutencao" onClick={() => setAba('Chamados')}><span>Chamados abertos</span><strong>{chamadosBoardAbertos.length}</strong><small>{pendenciasManutencao.length} pendência(s) de manutenção</small></button>
+            <button type="button" className="dash-kpi aguardando" onClick={() => setAba('Chamados')}><span>Aguardando retorno</span><strong>{chamadosAguardando.length}</strong><small>Porto, proprietário, síndico ou prestador</small></button>
+            <button type="button" className="dash-kpi alerta" onClick={() => setAba('Agenda')}><span>Atrasados / hoje</span><strong>{chamadosAtrasados.length + agendaAtrasadas} / {agendaHoje}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
             <button type="button" className="dash-kpi ok" onClick={() => setAba('Chamados')}><span>Concluídos / registro</span><strong>{chamadosBoardConcluidos.length}</strong><small>{pendenciasRegistro.length} registro(s) em acompanhamento</small></button>
-            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoTotal)}</strong><small>Valor total do contrato</small></button>
+            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoTotal)}</strong><small>Valor total • vistoria {formatarReais(vistoriaTotal)}</small></button>
             <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Administração / mês</span><strong>{formatarReais(taxaMensalPrevista)}</strong><small>A partir do 2º aluguel recebido</small></button>
             <button type="button" className="dash-kpi" onClick={() => setAba('Financeiro')}><span>A receber</span><strong>{formatarReais(totalReceber)}</strong><small>{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s) • envio {config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</small></button>
           </div>
@@ -3427,33 +3483,117 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <span><i className="cor-aguardando" />Aguardando retorno</span>
             <span><i className="cor-concluido" />Concluído / registro</span>
           </div>
+          <div className="dash-filtros" aria-label="Filtros do quadro da operação">
+            <label>Imóvel
+              <select value={filtroImovelDash} onChange={(e) => setFiltroImovelDash(e.target.value)}>
+                <option value="todos">Todos ({imoveisComChamado.length})</option>
+                {imoveisComChamado.map((i) => <option key={i.id} value={i.id}>{i.titulo}</option>)}
+              </select>
+            </label>
+            <div className="dash-filtro-cores" role="group" aria-label="Status e cor">
+              {([['todos', 'Todos'], ['manutencao', 'Manutenção'], ['aguardando', 'Aguardando'], ['atrasado', 'Atrasado'], ['concluido', 'Concluído']] as const).map(([valor, rotulo]) => (
+                <button key={valor} type="button" aria-pressed={filtroCorDash === valor} className={filtroCorDash === valor ? 'ativo' : ''} onClick={() => setFiltroCorDash(valor)}>{rotulo}</button>
+              ))}
+            </div>
+            <label>Urgência
+              <select value={filtroUrgenciaDash} onChange={(e) => setFiltroUrgenciaDash(e.target.value as typeof filtroUrgenciaDash)}>
+                <option value="todas">Todas</option><option value="urgente_alta">Urgente / alta</option>
+                <option value="media">Média</option><option value="baixa">Baixa</option>
+              </select>
+            </label>
+            {(filtroImovelDash !== 'todos' || filtroCorDash !== 'todos' || filtroUrgenciaDash !== 'todas') && (
+              <button type="button" className="btn-compacto" onClick={() => { setFiltroImovelDash('todos'); setFiltroCorDash('todos'); setFiltroUrgenciaDash('todas') }}>Limpar filtros</button>
+            )}
+            <span className="dash-filtro-resumo">{abertosFiltradosDash.length} aberto(s) • {concluidosFiltradosDash.length} concluído(s) no filtro</span>
+          </div>
           <section className="dash-board" aria-label="Quadro da operação">
             <div className="dash-coluna">
-              <h3>Manutenção aberta <span>{chamadosBoardAbertos.length}</span></h3>
-              {chamadosBoardAbertos.length === 0 ? <p className="muted">Nenhum chamado aberto.</p> : chamadosBoardAbertos.map((c) => (
-                <button key={String(c.id)} type="button" className="dash-item manutencao" onClick={() => setAba('Chamados')}>
-                  <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
-                  <small>{rotuloStatusAcomp(c)} • {rotuloDestino(c.destino_acompanhamento)}{c.proximo_passo ? ` • Próximo: ${String(c.proximo_passo)}` : ''}</small>
-                </button>
-              ))}
+              <h3>Manutenção aberta <span>{abertosFiltradosDash.length}</span></h3>
+              {abertosPorImovelDash.length === 0 ? <p className="muted">Nenhum chamado aberto neste filtro.</p> : abertosPorImovelDash.map((grupo) => {
+                const chave = `abertos:${grupo.id}`; const aberto = grupoDashAberto(chave, grupo.itens); const limite = limiteGrupoDash(chave)
+                const atrasadosGrupo = grupo.itens.filter(chamadoAtrasado).length
+                return (
+                  <div key={chave} className="dash-grupo">
+                    <button type="button" className="dash-grupo-head" aria-expanded={aberto}
+                      onClick={() => setGruposDashAbertos((atual) => ({ ...atual, [chave]: !aberto }))}>
+                      <strong>{grupo.titulo}</strong>
+                      <span>{atrasadosGrupo > 0 ? `${atrasadosGrupo} atrasado(s) • ` : ''}{grupo.itens.length} {aberto ? '▴' : '▾'}</span>
+                    </button>
+                    {aberto && (<>
+                      {grupo.itens.slice(0, limite).map((c) => (
+                        <button key={String(c.id)} type="button" className={`dash-item ${corDoChamado(c)}`} onClick={() => setAba('Chamados')}>
+                          <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
+                          <small>{rotuloStatusAcomp(c)} • {rotuloDestino(c.destino_acompanhamento)} • prioridade {String(c.prioridade ?? 'media')}{c.proximo_passo ? ` • Próximo: ${String(c.proximo_passo)}` : ''}</small>
+                        </button>
+                      ))}
+                      {grupo.itens.length > 4 && (
+                        <button type="button" className="btn-compacto dash-ver-mais"
+                          onClick={() => setLimitesGrupoDash((atual) => ({ ...atual, [chave]: limite >= grupo.itens.length ? 4 : limite + 6 }))}>
+                          {limite >= grupo.itens.length ? 'Ver menos' : `Ver mais (${grupo.itens.length - limite} restantes)`}
+                        </button>
+                      )}
+                    </>)}
+                  </div>
+                )
+              })}
             </div>
             <div className="dash-coluna">
-              <h3>Aguardando quem</h3>
-              {aguardandoPorDestino.length === 0 ? <p className="muted">Nada aguardando direcionamento.</p> : aguardandoPorDestino.map(([destino, itens]) => (
-                <div key={destino} className="dash-aguardando">
-                  <p><strong>{destino}</strong><span>{itens.length}</span></p>
-                  {itens.map((c) => <button key={String(c.id)} type="button" className="dash-item compacto aguardando" onClick={() => setAba('Chamados')}><strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong><small>{rotuloStatusAcomp(c)}</small></button>)}
-                </div>
-              ))}
+              <h3>Aguardando quem <span>{abertosFiltradosDash.length}</span></h3>
+              {aguardandoPorDestino.length === 0 ? <p className="muted">Nada aguardando neste filtro.</p> : aguardandoPorDestino.map((grupo) => {
+                const chave = `destino:${grupo.id || 'sem-destino'}`; const aberto = grupoDashAberto(chave, grupo.itens); const limite = limiteGrupoDash(chave)
+                const atrasadosGrupo = grupo.itens.filter(chamadoAtrasado).length
+                return (
+                  <div key={chave} className="dash-grupo">
+                    <button type="button" className="dash-grupo-head aguardando" aria-expanded={aberto}
+                      onClick={() => setGruposDashAbertos((atual) => ({ ...atual, [chave]: !aberto }))}>
+                      <strong>{grupo.titulo}</strong>
+                      <span>{atrasadosGrupo > 0 ? `${atrasadosGrupo} atrasado(s) • ` : ''}{grupo.itens.length} {aberto ? '▴' : '▾'}</span>
+                    </button>
+                    {aberto && (<>
+                      {grupo.itens.slice(0, limite).map((c) => (
+                        <button key={String(c.id)} type="button" className={`dash-item compacto ${corDoChamado(c)}`} onClick={() => setAba('Chamados')}>
+                          <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
+                          <small>{imovelDoChamado(c).titulo} • {rotuloStatusAcomp(c)}</small>
+                        </button>
+                      ))}
+                      {grupo.itens.length > 4 && (
+                        <button type="button" className="btn-compacto dash-ver-mais"
+                          onClick={() => setLimitesGrupoDash((atual) => ({ ...atual, [chave]: limite >= grupo.itens.length ? 4 : limite + 6 }))}>
+                          {limite >= grupo.itens.length ? 'Ver menos' : `Ver mais (${grupo.itens.length - limite} restantes)`}
+                        </button>
+                      )}
+                    </>)}
+                  </div>
+                )
+              })}
             </div>
             <div className="dash-coluna">
-              <h3>Concluídos / registro <span>{chamadosBoardConcluidos.length}</span></h3>
-              {chamadosBoardConcluidos.length === 0 ? <p className="muted">Nenhum chamado concluído ainda.</p> : chamadosBoardConcluidos.map((c) => (
-                <button key={String(c.id)} type="button" className="dash-item concluido" onClick={() => setAba('Chamados')}>
-                  <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
-                  <small>{rotuloStatusAcomp(c)}{c.observacao_acompanhamento ? ` • ${String(c.observacao_acompanhamento)}` : ''}</small>
-                </button>
-              ))}
+              <h3>Concluídos / registro <span>{concluidosFiltradosDash.length}</span></h3>
+              {concluidosPorImovelDash.length === 0 ? <p className="muted">Nenhum concluído neste filtro.</p> : concluidosPorImovelDash.map((grupo) => {
+                const chave = `concluidos:${grupo.id}`; const aberto = gruposDashAbertos[chave] ?? (chamados.length <= 12); const limite = limiteGrupoDash(chave)
+                return (
+                  <div key={chave} className="dash-grupo">
+                    <button type="button" className="dash-grupo-head concluido" aria-expanded={aberto}
+                      onClick={() => setGruposDashAbertos((atual) => ({ ...atual, [chave]: !aberto }))}>
+                      <strong>{grupo.titulo}</strong><span>{grupo.itens.length} {aberto ? '▴' : '▾'}</span>
+                    </button>
+                    {aberto && (<>
+                      {grupo.itens.slice(0, limite).map((c) => (
+                        <button key={String(c.id)} type="button" className="dash-item concluido" onClick={() => setAba('Chamados')}>
+                          <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
+                          <small>{rotuloStatusAcomp(c)}{c.observacao_acompanhamento ? ` • ${String(c.observacao_acompanhamento)}` : ''}</small>
+                        </button>
+                      ))}
+                      {grupo.itens.length > 4 && (
+                        <button type="button" className="btn-compacto dash-ver-mais"
+                          onClick={() => setLimitesGrupoDash((atual) => ({ ...atual, [chave]: limite >= grupo.itens.length ? 4 : limite + 6 }))}>
+                          {limite >= grupo.itens.length ? 'Ver menos' : `Ver mais (${grupo.itens.length - limite} restantes)`}
+                        </button>
+                      )}
+                    </>)}
+                  </div>
+                )
+              })}
               <h3 className="dash-subtitulo">Agenda próxima</h3>
               {proximosEventos.length === 0 ? <p className="muted">Nenhum próximo compromisso.</p> : proximosEventos.map((e) => (
                 <button key={e.id} type="button" className="dash-item compacto" onClick={() => setAba('Agenda')}><strong>{e.titulo}</strong><small>{formatarData(e.data)}{e.imovelTitulo ? ` • ${e.imovelTitulo}` : ''}</small></button>
@@ -3473,7 +3613,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             {!pendenciasExpandidas ? null : pendenciasFiltradas.length === 0 ? <p className="muted">Nenhuma pendência neste filtro.</p> : (<>
               <div className="pendencias-filtros" role="tablist" aria-label="Tipo de pendência">
                 {([['todas', `Todas ${pendenciasUnicas.length}`], ['manutencao', `Manutenção ${pendenciasManutencao.length}`], ['registro', `Registro ${pendenciasRegistro.length}`]] as const).map(([valor, rotulo]) => (
-                  <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(99) }}>{rotulo}</button>
+                  <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(12) }}>{rotulo}</button>
                 ))}
               </div>
               <div className="pendencias-lista">
@@ -3511,7 +3651,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </>)}
             {pendenciasExpandidas && pendenciasFiltradas.length > 12 && (
               <button type="button" className="btn-compacto pendencias-ver-mais"
-                onClick={() => setPendenciasLimite((v) => v >= pendenciasFiltradas.length ? 12 : 99)}>
+                onClick={() => setPendenciasLimite((v) => v >= pendenciasFiltradas.length ? 12 : v + 12)}>
                 {pendenciasLimite >= pendenciasFiltradas.length ? 'Ver menos' : `Ver mais (${pendenciasFiltradas.length - pendenciasLimite} restantes)`}
               </button>
             )}
