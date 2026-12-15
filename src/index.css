@@ -696,3 +696,92 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
 @media (min-width: 1024px) { .laudos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .laudo-card { margin-bottom: 0; }
 .laudo-form { max-width: none; }
+
+/* ---------- UX SaaS premium: botões "+ Novo…" e formulários ----------
+ * Botão de adicionar sempre visível no topo de cada área, grande e
+ * tocável; formulário em cartão, campos altos, ações salvar/cancelar
+ * sempre alcançáveis (fixas embaixo no celular). Só visual/fluxo. */
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.page-head .page-title { margin-bottom: 4px; }
+.add-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn-add {
+  background: linear-gradient(135deg, #0ea5c6, #12b5d6); color: #fff; border: 1px solid transparent;
+  border-radius: 999px; padding: 11px 18px; font-size: 14.5px; font-weight: 800; min-height: 46px;
+  box-shadow: 0 8px 20px rgba(18,181,214,.32); white-space: nowrap;
+}
+.btn-add:hover { border-color: transparent; box-shadow: 0 10px 26px rgba(18,181,214,.42); transform: translateY(-1px); }
+.btn-add-sec { background: var(--surface); color: var(--cyan-strong); border: 1.5px solid rgba(18,181,214,.55); box-shadow: 0 4px 14px rgba(7,42,54,.08); }
+.btn-add-sec:hover { background: var(--cyan-soft); border-color: var(--cyan); }
+.btn-add-inline { color: var(--cyan-strong); border-color: rgba(18,181,214,.55); font-weight: 800; white-space: nowrap; }
+.painel-fluxo .btn-add-sec { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(103,215,239,.5); }
+.form-premium {
+  background: var(--surface-muted); border: 1px solid var(--border); border-radius: 20px;
+  padding: 18px; margin: 12px 0 20px; gap: 14px; max-width: 880px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 10px 28px rgba(7,42,54,.06);
+}
+.form-premium.form-narrow { max-width: 640px; }
+.form-premium label { font-size: 13.5px; letter-spacing: .01em; }
+.form-premium input, .form-premium select, .form-premium textarea {
+  min-height: 50px; border-radius: 14px; padding: 12px 14px; font-size: 16px;
+  background: var(--surface); border: 1.5px solid var(--border);
+}
+.form-premium textarea { min-height: 88px; resize: vertical; }
+.form-premium input[type="file"] { padding: 12px; }
+.form-premium input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; }
+.form-actions, .form-premium .acao-linha {
+  grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  padding-top: 4px;
+}
+.form-actions button[type="submit"], .form-premium button[type="submit"] {
+  min-height: 50px; padding: 12px 24px; border-radius: 999px; font-size: 15px; font-weight: 800;
+  box-shadow: 0 8px 20px rgba(6,47,54,.22);
+}
+.form-actions button:not([type="submit"]), .form-premium .acao-linha button:not([type="submit"]) { min-height: 50px; border-radius: 999px; padding: 12px 20px; }
+[id^="form-"], [id^="laudo-"] { scroll-margin-top: 96px; }
+@media (min-width: 1024px) { [id^="form-"], [id^="laudo-"] { scroll-margin-top: 28px; } }
+@media (max-width: 639px) {
+  .page-head { align-items: stretch; }
+  .add-actions { width: 100%; }
+  .add-actions .btn-add { flex: 1 1 calc(50% - 8px); padding: 12px 10px; font-size: 14px; }
+  .dashboard-actions .btn-add { flex: 1 1 calc(50% - 8px); }
+  .form-premium { padding: 16px 14px; border-radius: 18px; }
+  .form-actions, .form-premium .acao-linha {
+    position: sticky; bottom: 10px; z-index: 20;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
+    padding: 8px; box-shadow: 0 14px 34px rgba(5,13,31,.22);
+  }
+  .form-actions > *, .form-premium .acao-linha > * { flex: 1 1 auto; }
+  .acao-linha .btn-sm { min-height: 40px; }
+}
+@media print { .add-actions, .btn-add { display: none !important; } }
+
+/* Histórico por imóvel: linha do tempo editável, SaaS premium responsivo. */
+.historico-imovel { margin: 18px 0; padding: 18px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: 0 10px 28px rgba(7,42,54,.07); scroll-margin-top: 96px; }
+.historico-imovel h3 { margin: 0 0 4px; }
+.historico-form { max-width: none; }
+.historico-timeline { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; }
+.historico-timeline li { display: grid; grid-template-columns: 118px minmax(0,1fr); gap: 16px; position: relative; padding: 14px 0 14px 22px; border-bottom: 1px solid var(--border); }
+.historico-timeline li::before { content: ''; position: absolute; left: 5px; top: 22px; width: 11px; height: 11px; border-radius: 50%; background: var(--cyan, #12b5d6); box-shadow: 0 0 0 5px rgba(18,181,214,.16); }
+.historico-timeline li::after { content: ''; position: absolute; left: 10px; top: 38px; bottom: -4px; width: 2px; background: rgba(18,181,214,.22); }
+.historico-timeline li:last-child { border-bottom: none; }
+.historico-timeline li:last-child::after { display: none; }
+.historico-timeline time { font-weight: 800; color: var(--cyan-strong, #087f9c); white-space: nowrap; padding-top: 2px; }
+.historico-timeline p { margin: 5px 0; overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .historico-imovel { padding: 14px; border-radius: 18px; }
+  .historico-timeline li { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .historico-timeline .acao-linha .btn-sm { flex: 1 1 calc(50% - 8px); min-height: 44px; }
+}
+
+/* Login: olho acessível para ver/ocultar senha, alvo tocável no celular. */
+.campo-senha { position: relative; display: block; }
+.campo-senha input { width: 100%; padding-right: 104px; }
+.btn-ver-senha {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  min-height: 42px; min-width: 88px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 999px; padding: 8px 12px; font-size: 13.5px; font-weight: 800;
+  color: var(--cyan-strong, #087f9c); background: var(--cyan-soft, rgba(18,181,214,.12));
+  border: 1px solid rgba(18,181,214,.45);
+}
+.btn-ver-senha:focus-visible { outline: 3px solid rgba(18,181,214,.45); outline-offset: 2px; }
+@media (max-width: 420px) { .btn-ver-senha { min-width: 76px; padding-inline: 9px; } .campo-senha input { padding-right: 92px; } }
