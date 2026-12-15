@@ -524,3 +524,167 @@ tr:last-child td { border-bottom: none; }
 @media (max-width: 639px) {
   .cliente-card { min-height: 88px; }
 }
+
+/* ---------- Repaginada 14/12/2026 ----------
+ * Referências de Lucas combinadas: dashboard claro premium (sidebar
+ * verde-petróleo, cartões brancos, gráfico ciano, agenda à direita) +
+ * Reparo Tech (azul-marinho/ciano, cartões escuros menores, ícones
+ * coloridos em quadrados). Só visual/organização: nenhuma regra muda. */
+body {
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(18,181,214,.20), transparent 60%),
+    radial-gradient(700px 420px at -10% 30%, rgba(6,47,54,.14), transparent 55%),
+    linear-gradient(135deg, #dff0ec 0%, var(--bg) 42%, #e9f4fb 100%);
+  background-attachment: fixed;
+}
+@media (prefers-color-scheme: dark) {
+  body { background:
+    radial-gradient(900px 480px at 85% -10%, rgba(18,181,214,.22), transparent 60%),
+    radial-gradient(700px 420px at -10% 30%, rgba(88,60,180,.20), transparent 55%),
+    linear-gradient(160deg, #050d1f, #07182e 55%, #062f36); background-attachment: fixed; }
+}
+.app-shell { background: transparent; }
+.container > section, .card, .kpi, .mini-stat, .cliente-card {
+  border-radius: 20px; border-color: rgba(120,160,165,.28);
+  box-shadow: 0 10px 30px rgba(7,42,54,.07), 0 2px 8px rgba(7,42,54,.05);
+}
+.app-header {
+  background: linear-gradient(180deg, #062f36 0%, var(--navy-900) 58%, var(--navy-950) 100%);
+  border-bottom: none; box-shadow: 0 10px 30px rgba(5,13,31,.25);
+}
+.app-title span { color: var(--cyan); }
+.app-title::before { background: linear-gradient(135deg, var(--cyan), #19d3b4); border-radius: 4px; }
+.tab { border-radius: 12px; }
+.tab:hover { background: rgba(18,181,214,.16); }
+.tab-active { background: linear-gradient(135deg, #0ea5c6, #12b5d6); color: #fff; box-shadow: 0 6px 18px rgba(18,181,214,.35); }
+.tab-active .tab-cont { background: rgba(255,255,255,.25); color: #fff; }
+.btn-gold { background: linear-gradient(135deg, #0ea5c6, #12b5d6); border-color: transparent; color: #fff; }
+.btn-gold:hover { background: linear-gradient(135deg, #0787b8, #0ea5c6); border-color: transparent; }
+.btn-primary, button[type="submit"] { background: linear-gradient(135deg, #062f36, var(--navy-800)); }
+a, .btn-link, .auth-links a, .auth-marca, .auth-icon { color: var(--cyan-strong); }
+:focus-visible { outline-color: var(--cyan); }
+input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(18,181,214,.25); }
+input[type="checkbox"] { accent-color: var(--cyan-strong); }
+.badge { background: var(--cyan-soft); color: var(--cyan-strong); border-color: rgba(18,181,214,.45); }
+.proximo-passo { background: var(--cyan-soft); border-color: rgba(18,181,214,.5); border-left-color: var(--cyan); color: var(--text); }
+.painel-preview, .cliente-card-ativo { border-color: var(--cyan); }
+.agenda-dia.hoje .agenda-dia-numero { background: var(--cyan); color: #fff; }
+.agenda-dia.selecionado { outline-color: var(--cyan); }
+.agenda-evento { border-left-color: var(--cyan); border-radius: 14px; }
+
+/* Sidebar no desktop; topo rolável no celular. */
+@media (min-width: 1024px) {
+  .app-shell { display: grid; grid-template-columns: 254px minmax(0,1fr); align-items: start; }
+  .app-header { position: sticky; top: 0; height: 100svh; overflow-y: auto; scrollbar-width: thin; }
+  .header-inner { max-width: none; min-height: 100%; padding: 24px 16px; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 14px; }
+  .app-title { white-space: normal; font-size: 21px; line-height: 1.25; padding: 2px 8px; }
+  .header-greeting { display: block; padding: 0 8px; font-size: 13px; }
+  .app-nav, .app-nav-sec { flex: none; flex-direction: column; overflow: visible; gap: 4px; order: initial; justify-content: flex-start; }
+  .app-nav-sec { border-top: 1px solid rgba(255,255,255,.14); padding-top: 12px; margin-top: 4px; }
+  .tab { width: 100%; justify-content: flex-start; padding: 10px 12px; font-size: 14px; min-height: 42px; }
+  .tab-sec { font-size: 13px; padding: 8px 12px; min-height: 38px; }
+  .tab .tab-cont { margin-left: auto; }
+  .header-actions { margin: auto 0 0; flex-direction: column; align-items: stretch; padding-top: 14px; }
+  .header-actions .btn, .header-actions button { width: 100%; }
+  .container { max-width: var(--content-max); padding: 30px 30px 56px; }
+}
+@media (max-width: 1023px) {
+  .header-inner { max-width: none; }
+  .container { padding: 20px 14px 44px; }
+}
+
+/* Dashboard: principal + trilho de agenda/atividades. */
+.dashboard-hero {
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.dashboard-eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: 12px; font-weight: 800; color: var(--cyan-strong); margin: 0 0 4px; }
+.dashboard-hero h2 { font-size: clamp(26px, 4vw, 36px); letter-spacing: -.8px; margin: 0; }
+.dashboard-hero h2 span { color: var(--cyan-strong); }
+.dashboard-hero p { color: var(--text-muted); margin: 6px 0 0; }
+.dashboard-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dashboard-layout { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; align-items: start; }
+.dashboard-main, .dashboard-rail { min-width: 0; }
+@media (min-width: 1280px) {
+  .dashboard-layout { grid-template-columns: minmax(0,1fr) 330px; }
+  .dashboard-rail { position: sticky; top: 24px; }
+}
+.dashboard-rail .card { padding: 18px; }
+.rail-data { text-transform: capitalize; color: var(--text-muted); font-weight: 700; font-size: 13px; }
+.rail-lista { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
+.rail-item {
+  display: grid; gap: 2px; padding: 11px 12px; border-radius: 14px;
+  background: var(--surface-muted); border-left: 4px solid var(--cyan); font-size: 13.5px; overflow-wrap: anywhere;
+}
+.rail-item strong { font-size: 14px; }
+.rail-item span { color: var(--text-muted); }
+.rail-item.alerta { border-left-color: var(--danger); }
+.rail-item.ouro { border-left-color: var(--gold); }
+.kpi { position: relative; overflow: hidden; padding: 18px; }
+.kpi::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: linear-gradient(180deg, var(--cyan), #19d3b4); }
+.kpi:nth-child(2)::before { background: linear-gradient(180deg, #f59e0b, #f97316); }
+.kpi:nth-child(3)::before { background: linear-gradient(180deg, #8b5cf6, #6366f1); }
+.kpi:nth-child(4)::before { background: linear-gradient(180deg, #2563eb, var(--cyan)); }
+.accounting-card h3, .resumo-card h3 { font-size: var(--text-lg); }
+.chart-bars { height: 132px; }
+.chart-bars .bar { background: linear-gradient(180deg, #67d7ef, var(--cyan)); border-radius: 8px 8px 3px 3px; }
+.chart-bars .bar.recebido { background: linear-gradient(180deg, #0b3b4a, #062f36); }
+.resumo-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; margin-bottom: 16px; }
+@media (min-width: 760px) { .resumo-grid { grid-template-columns: minmax(0,1.15fr) minmax(0,.85fr); } }
+.tarefa-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-top: 12px; }
+.tarefa-box { border-radius: 16px; padding: 14px 12px; color: #fff; min-width: 0; }
+.tarefa-box strong { display: block; font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.tarefa-box span { display: block; margin-top: 6px; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.tarefa-hoje { background: linear-gradient(145deg, #f59e0b, #f97316); }
+.tarefa-atraso { background: linear-gradient(145deg, #2563eb, #0ea5c6); }
+.tarefa-chamado { background: linear-gradient(145deg, #0d9488, #19b98a); }
+.carteira-flex { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
+.donut {
+  --ocupacao: 0%;
+  width: 118px; height: 118px; flex: none; border-radius: 50%;
+  background: conic-gradient(var(--cyan) var(--ocupacao), #dbe9ec 0);
+  display: grid; place-items: center;
+}
+.donut-centro {
+  width: 82px; height: 82px; border-radius: 50%; background: var(--surface);
+  display: grid; place-content: center; text-align: center; line-height: 1.1;
+}
+.donut-centro strong { font-size: 24px; }
+.donut-centro span { font-size: 11px; color: var(--text-muted); font-weight: 700; }
+.carteira-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.carteira-lista li { display: flex; gap: 8px; align-items: center; }
+.ponto-cor { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+/* Setores escuros estilo Reparo Tech, cartões menores 3 por linha. */
+.setor-titulo::before { background: linear-gradient(90deg, var(--cyan), #19d3b4); }
+.setor-card {
+  background: linear-gradient(145deg, rgba(11,36,64,.97), rgba(5,13,31,.97));
+  border: 1px solid rgba(103,215,239,.20); color: #fff; border-radius: 18px;
+  box-shadow: 0 12px 26px rgba(5,13,31,.18); min-height: 82px;
+}
+.setor-card:hover { border-color: rgba(18,181,214,.65); box-shadow: 0 16px 34px rgba(5,13,31,.28); }
+.setor-nome { color: #fff; }
+.setor-descricao { color: #a9c3d4; }
+.setor-icone { border: none; color: #fff; box-shadow: 0 8px 18px rgba(0,0,0,.25); }
+.setor-cor-1 { background: linear-gradient(145deg,#2563eb,#0ea5c6); color:#fff; }
+.setor-cor-2 { background: linear-gradient(145deg,#0d9488,#19b98a); color:#fff; }
+.setor-cor-3 { background: linear-gradient(145deg,#f59e0b,#f97316); color:#fff; }
+.setor-cor-4 { background: linear-gradient(145deg,#8b5cf6,#6366f1); color:#fff; }
+.setor-cor-5 { background: linear-gradient(145deg,#ec4899,#f43f5e); color:#fff; }
+.setor-cor-6 { background: linear-gradient(145deg,#0891b2,#12b5d6); color:#fff; }
+.setor-cont { background: #facc15; color: #422006; }
+.painel-fluxo {
+  background: linear-gradient(145deg, rgba(11,36,64,.97), rgba(5,13,31,.97));
+  border-color: rgba(103,215,239,.25); color: #fff; border-radius: 20px;
+}
+.painel-fluxo .muted { color: #a9c3d4; }
+.painel-fluxo button:not(.btn-gold) { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.25); }
+.auth-card { border-top: 4px solid var(--cyan); border-radius: 22px; }
+@media (max-width: 639px) {
+  .dashboard-hero { align-items: stretch; }
+  .dashboard-actions > * { flex: 1 1 150px; }
+  .tarefa-box strong { font-size: 24px; }
+  .setor-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .donut { width: 104px; height: 104px; }
+  .donut-centro { width: 72px; height: 72px; }
+}

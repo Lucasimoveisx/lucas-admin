@@ -12,29 +12,36 @@
 
 :root {
   /* ---- Marca (identidade Lucas Imóveis X) ---- */
-  --teal-900: #0c2b33;
+  --teal-900: #062f36;
+  --navy-950: #050d1f;
+  --navy-900: #07182e;
+  --navy-800: #0b2440;
+  --cyan: #12b5d6;
+  --cyan-strong: #0787b8;
+  --cyan-soft: #dff6fb;
   --teal-800: #123a44;
   --teal-700: #17505c;
   --gold: #b98a1f;
   --gold-strong: #9a7414;
   --gold-soft: #e8d9ac;
+  --gold-text: #3d2c05;
 
   /* ---- Superfícies ---- */
-  --bg: #f4f1ea;
-  --surface: #fffdf7;
+  --bg: #e7f2f0;
+  --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-muted: #efeadd;
-  --border: #ddd6c7;
-  --border-strong: #c9c0ab;
-  --row-alt: #faf7ef;
-  --row-hover: #f3ecdb;
+  --surface-muted: #edf5f4;
+  --border: #d5e4e1;
+  --border-strong: #b8cfcb;
+  --row-alt: #f6fbfb;
+  --row-hover: #eaf6f7;
 
   /* ---- Texto ---- */
-  --text: #16282e;
-  --text-muted: #5c6b70;
+  --text: #102a33;
+  --text-muted: #647982;
 
   /* ---- Cabeçalho ---- */
-  --header: var(--teal-900);
+  --header: var(--navy-900);
   --header-text: #fffdf7;
 
   /* ---- Semântico ---- */
@@ -63,8 +70,8 @@
 
   /* ---- Forma ---- */
   --radius-sm: 8px;
-  --radius: 14px;
-  --radius-lg: 18px;
+  --radius: 18px;
+  --radius-lg: 22px;
   --radius-pill: 999px;
 
   /* ---- Sombras ---- */
@@ -98,7 +105,7 @@
   --dur: 0.15s;
 
   /* ---- Layout ---- */
-  --content-max: 1152px;
+  --content-max: 1440px;
   --content-max-wide: 1280px;
 
   color-scheme: light;
@@ -106,14 +113,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #081a1f;
-    --surface: #0e2429;
-    --surface-elevated: #122b31;
-    --surface-muted: #123038;
-    --border: #24444c;
-    --border-strong: #33565f;
-    --row-alt: #0c2025;
-    --row-hover: #14333b;
+    --bg: #050d1f;
+    --surface: #0b1c33;
+    --surface-elevated: #10263f;
+    --surface-muted: #0e2238;
+    --border: #1d3a57;
+    --border-strong: #2b4d70;
+    --row-alt: #09182c;
+    --row-hover: #102a46;
 
     --text: #eef3ec;
     --text-muted: #9db3b0;
