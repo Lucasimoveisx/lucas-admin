@@ -7,7 +7,8 @@ import { supabase } from './supabase'
 
 export const BUCKET_CONTRATOS = 'contratos'
 
-export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'laudo_entrada' | 'laudo_saida' | 'contestacao' | 'outro'
+export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'laudo_entrada' | 'laudo_saida' | 'contestacao' | 'comprovante_caucao' | 'outro'
+export type StatusAssinatura = 'assinado' | 'aguardando_assinatura' | 'nao_aplicavel'
 
 export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
   locacao: 'Locação',
@@ -17,6 +18,7 @@ export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
   laudo_entrada: 'Laudo de vistoria — entrada',
   laudo_saida: 'Laudo de vistoria — saída',
   contestacao: 'Contestação do laudo',
+  comprovante_caucao: 'Comprovante de caução',
   outro: 'Outro',
 }
 
@@ -29,6 +31,11 @@ export interface AnexoContrato {
   caminho: string
   tamanho_bytes: number | null
   created_at: string
+  assinatura_status?: StatusAssinatura | null
+  assinantes?: string | null
+  assinatura_data?: string | null
+  assinatura_plataforma?: string | null
+  assinatura_observacao?: string | null
 }
 
 function textoErro(err: unknown): string {
