@@ -2815,15 +2815,19 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const taxaMensalPrevista = contratosLocacaoAtivos.reduce((s, c) => s + Number(c.aluguel ?? 0) * Number(c.taxa_admin_pct ?? 10) / 100, 0)
   const contratosIntermediacao = contratosAtivos.filter((c) => String(c.tipo) === 'intermediacao')
   const parseReaisObs = (texto: string, regex: RegExp) => { const m = texto.match(regex); return m ? Number(m[1].replace(/\./g, '').replace(',', '.')) : 0 }
+  // Intermediação sempre pelo valor total do contrato: a divisão entre
+  // corretores é negociação pessoal e não vira regra do sistema.
   const previsoesIntermediacao = contratosIntermediacao.map((c) => {
     const obs = String(c.observacao ?? '')
     const total = parseReaisObs(obs, /Valor único de R\$\s*([\d.,]+)/i) || Number(c.aluguel ?? 0)
-    const parteLucas = parseReaisObs(obs, /Lucas \(R\$\s*([\d.,]+)\)/i)
     const vistoria = parseReaisObs(obs, /\+ R\$\s*([\d.,]+) de vistoria/i)
-    return { contrato: c, total, parteLucas, vistoria, lucasTotal: parteLucas + vistoria, fonte: obs }
+    const locacao = contratosLocacaoAtivos.find((l) => Number(l.imovel_id) === Number(c.imovel_id))
+    const aluguel = Number(locacao?.aluguel ?? c.aluguel ?? 0)
+    const administracaoMensal = aluguel * Number(locacao?.taxa_admin_pct ?? 10) / 100
+    return { contrato: c, total, vistoria, aluguel, administracaoMensal, unicoTotal: total + vistoria, fonte: obs }
   })
   const intermediacaoTotal = previsoesIntermediacao.reduce((s, x) => s + x.total, 0)
-  const intermediacaoLucas = previsoesIntermediacao.reduce((s, x) => s + x.lucasTotal, 0)
+  const vistoriaTotal = previsoesIntermediacao.reduce((s, x) => s + x.vistoria, 0)
   // Clientes é uma visão derivada: nenhuma tabela nova, nenhuma duplicação.
   // Agrupa por inquilina e proprietário a partir de contratos, imóveis,
   // anexos, apólices, cobranças e chamados já carregados.
@@ -3413,7 +3417,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button type="button" className="dash-kpi alerta" onClick={() => setAba('Chamados')}><span>Manutenção aberta</span><strong>{chamadosBoardAbertos.length}</strong><small>{pendenciasManutencao.length} pendência(s) de manutenção</small></button>
             <button type="button" className="dash-kpi" onClick={() => setAba('Agenda')}><span>Hoje / atrasado</span><strong>{agendaHoje} / {agendaAtrasadas}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
             <button type="button" className="dash-kpi ok" onClick={() => setAba('Chamados')}><span>Concluídos / registro</span><strong>{chamadosBoardConcluidos.length}</strong><small>{pendenciasRegistro.length} registro(s) em acompanhamento</small></button>
-            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoLucas)}</strong><small>Sua parte registrada</small></button>
+            <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoTotal)}</strong><small>Valor total do contrato</small></button>
             <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Administração / mês</span><strong>{formatarReais(taxaMensalPrevista)}</strong><small>A partir do 2º aluguel recebido</small></button>
             <button type="button" className="dash-kpi" onClick={() => setAba('Financeiro')}><span>A receber</span><strong>{formatarReais(totalReceber)}</strong><small>{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s) • envio {config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</small></button>
           </div>
@@ -3515,12 +3519,24 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <section className="card previsao-card" aria-label="Previsão de comissão e taxa">
             <button type="button" className="pendencias-toggle previsao-toggle" aria-expanded={previsaoExpandida} onClick={() => setPrevisaoExpandida((v) => !v)}>
               <h3>Previsão • comissão e taxa {previsaoExpandida ? '▴' : '▾'}</h3>
-              <span>{formatarReais(intermediacaoLucas)} intermediação • {formatarReais(taxaMensalPrevista)}/mês adm.</span>
+              <span>{formatarReais(intermediacaoTotal)} intermediação • {formatarReais(taxaMensalPrevista)}/mês adm.</span>
             </button>
             {previsaoExpandida && (
               <div className="previsao-detalhe">
-                <p><strong>Intermediação prevista:</strong> {formatarReais(intermediacaoTotal)} total{intermediacaoLucas > 0 ? ` • sua parte registrada ${formatarReais(intermediacaoLucas)}` : ' • divisão ainda não registrada'}.</p>
-                {previsoesIntermediacao.map((x) => <p key={String(x.contrato.id)} className="muted">Contrato {String(x.contrato.id)}: total {formatarReais(x.total)}{x.parteLucas > 0 ? ` • Lucas ${formatarReais(x.parteLucas)}` : ''}{x.vistoria > 0 ? ` • vistoria ${formatarReais(x.vistoria)}` : ''}. Fonte: observação editável do contrato.</p>)}
+                <p><strong>Intermediação prevista:</strong> {formatarReais(intermediacaoTotal)} — valor total do contrato, sem divisão interna.</p>
+                {previsoesIntermediacao.map((x) => (
+                  <div key={String(x.contrato.id)} className="previsao-locacao">
+                    <p className="previsao-locacao-titulo">Locação do contrato {String(x.contrato.id)}{x.aluguel > 0 ? ` • aluguel ${formatarReais(x.aluguel)}/mês` : ''}</p>
+                    <dl className="previsao-linhas">
+                      <div><dt>Intermediação da locação</dt><dd>{formatarReais(x.total)}</dd></div>
+                      <div><dt>Vistoria</dt><dd>{x.vistoria > 0 ? formatarReais(x.vistoria) : 'não registrada'}</dd></div>
+                      <div className="previsao-subtotal"><dt>Total único previsto</dt><dd>{formatarReais(x.unicoTotal)}</dd></div>
+                      <div><dt>Administração</dt><dd>{formatarReais(x.administracaoMensal)}/mês</dd></div>
+                    </dl>
+                    <p className="muted previsao-fonte">Administração a partir do 2º aluguel recebido. Fonte editável: observação e taxa do contrato.</p>
+                  </div>
+                ))}
+                {vistoriaTotal > 0 && <p className="muted">Vistorias previstas no total: {formatarReais(vistoriaTotal)}.</p>}
                 <p><strong>Administração mensal prevista:</strong> {formatarReais(taxaMensalPrevista)}/mês, a partir do 2º aluguel recebido de cada contrato.</p>
                 <p><strong>Taxa já elegível agora:</strong> {formatarReais(taxaMes)}. Recebido de comissão/taxa: sem registro de baixa específico no sistema, por isso não invento valor.</p>
                 <button type="button" className="btn-sm" onClick={() => setAba('Contratos')}>Editar fonte nos contratos</button>
