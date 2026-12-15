@@ -66,7 +66,7 @@ import {
 } from '../lib/agenda'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Agenda', 'Clientes', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria', 'Seguros'] as const
+const ABAS = ['Visão Geral', 'Agenda', 'Clientes', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Laudos de vistoria', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria', 'Seguros'] as const
 
 // Abas de uso diário (primeira linha da navegação); as demais caem na
 // segunda linha sozinhas — uma aba nova não precisa de ajuste aqui.
@@ -79,6 +79,7 @@ const ROTULO_CURTO: Record<string, string> = {
   'Backup & Segurança': 'Backup',
   'Gerenciador de acessos': 'Acessos',
   'Documentos & Relatórios': 'Documentos',
+  'Laudos de vistoria': 'Laudos',
   'Notificações': 'Avisos',
 }
 
@@ -95,6 +96,7 @@ const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: s
       { aba: 'Imóveis', titulo: 'Imóveis', descricao: 'Carteira e disponibilidade', cor: 3, icone: 'M4 11l8-7 8 7M6 9v11h12V9M10 20v-6h4v6' },
       { aba: 'Chamados', titulo: 'Chamados', descricao: 'Manutenção e responsabilidades', cor: 4, icone: 'M12 3l10 18H2zM12 10v5M12 18h.01' },
       { aba: 'Demandas', titulo: 'Demandas', descricao: 'Pedidos e acompanhamentos', cor: 5, icone: 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11' },
+      { aba: 'Laudos de vistoria', titulo: 'Laudos de vistoria', descricao: 'Entrada, saída e contestação', cor: 6, icone: 'M6 3h12v18H6zM9 8l2 2 4-4M9 15h6M9 18h4' },
     ],
   },
   {
@@ -166,6 +168,13 @@ const ROTULO_COLUNA: Record<string, string> = {
   protocolo: 'Protocolo',
   prioridade: 'Prioridade',
   responsavel_lei: 'Responsável (lei)',
+  responsavel_encaminhamento: 'Encaminhado para',
+  origem: 'Origem',
+  item_numero: 'Item',
+  data_registro: 'Registrado em',
+  parte_inquilina: 'Parte inquilina',
+  parte_proprietario: 'Parte proprietário',
+  observacao: 'Observação',
   concessionaria: 'Concessionária',
   leitura_anterior: 'Leitura anterior',
   leitura_atual: 'Leitura atual',
@@ -230,6 +239,16 @@ const ROTULO_TIPO_GERAL: Record<string, string> = {
   administracao: 'Administração',
   intermediacao: 'Intermediação',
   termo: 'Termo',
+  laudo_entrada: 'Laudo de entrada',
+  laudo_saida: 'Laudo de saída',
+  contestacao: 'Contestação',
+  contestacao_laudo: 'Contestação do laudo',
+  registro_administracao: 'Registro da administração',
+  proprietario: 'Proprietário',
+  proprietario_porto_assistencia: 'Proprietário / assistência Porto',
+  condominio_sindico_via_proprietario: 'Condomínio/síndico via proprietário',
+  proprietario_decisao_sem_urgencia: 'Decisão do proprietário (sem urgência)',
+  somente_registro: 'Somente registro',
 }
 
 const ROTULO_STATUS: Record<string, string> = {
@@ -254,6 +273,15 @@ const ROTULO_STATUS: Record<string, string> = {
   enviado: 'Enviado',
   erro: 'Erro',
   ignorado: 'Ignorado',
+  aguardando_assinatura: 'Aguardando assinatura',
+  assinado: 'Assinado',
+  contestado: 'Contestado',
+  concluido: 'Concluído',
+  nao_recebida: 'Não recebida',
+  recebida: 'Recebida',
+  respondida: 'Respondida',
+  encerrada: 'Encerrada',
+  nao_receber: 'Não receber',
 }
 
 const ROTULO_MOMENTO: Record<string, string> = {
@@ -264,7 +292,7 @@ const ROTULO_MOMENTO: Record<string, string> = {
   teste: 'Teste',
 }
 
-const COLUNAS_VALOR = new Set(['aluguel', 'condominio', 'iptu_mensal', 'valor', 'valor_total', 'bruto', 'taxa_valor', 'liquido', 'caucao_valor'])
+const COLUNAS_VALOR = new Set(['aluguel', 'condominio', 'iptu_mensal', 'valor', 'valor_total', 'bruto', 'taxa_valor', 'liquido', 'caucao_valor', 'parte_inquilina', 'parte_proprietario'])
 
 /** Texto da célula: R$ em pt-BR, datas em pt-BR, rótulos em português. */
 function formatarCelula(coluna: string, valor: unknown): string {
@@ -281,6 +309,7 @@ function formatarCelula(coluna: string, valor: unknown): string {
   if (coluna === 'momento') return ROTULO_MOMENTO[String(valor)] ?? String(valor)
   if (coluna === 'papel') return ROTULO_PAPEL[String(valor) as Papel] ?? String(valor)
   if (coluna === 'responsavel_lei') return valor === 'locador' ? 'Locador' : valor === 'locatario' ? 'Inquilino(a)' : 'A classificar'
+  if (coluna === 'responsavel_encaminhamento' || coluna === 'origem') return ROTULO_TIPO_GERAL[String(valor)] ?? String(valor)
   if (coluna === 'contrato_id') {
     const s = String(valor)
     return s.startsWith('Contrato') ? s : `Contrato ${s}`
@@ -289,7 +318,7 @@ function formatarCelula(coluna: string, valor: unknown): string {
     const [ano, mes] = String(valor).split('-').map(Number)
     return new Date(ano, mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '')
   }
-  if (coluna === 'inicio' || coluna === 'fim' || coluna === 'vencimento' || coluna === 'pago_em') return formatarData(valor)
+  if (coluna === 'inicio' || coluna === 'fim' || coluna === 'vencimento' || coluna === 'pago_em' || coluna === 'data_registro' || coluna === 'data_vistoria' || coluna === 'data_assinatura' || coluna === 'prazo_contestacao' || coluna === 'contestacao_recebida_em') return formatarData(valor)
   if (coluna === 'created_at' || coluna === 'ultimo_acesso') return formatarDataHora(valor)
   if (coluna === 'tamanho_bytes') {
     const kb = Number(valor) / 1024
@@ -467,6 +496,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [convites, setConvites] = useState<Convite[]>([])
   const [auditoria, setAuditoria] = useState<Row[]>([])
   const [seguros, setSeguros] = useState<Row[]>([])
+  const [laudos, setLaudos] = useState<Row[]>([])
+  const [laudosProntos, setLaudosProntos] = useState(false)
+  const [documentosFinanceiros, setDocumentosFinanceiros] = useState<Row[]>([])
   const [config, setConfig] = useState<Row | null>(null)
   const [historicoEnvios, setHistoricoEnvios] = useState<Row[]>([])
   const [contasRecebimento, setContasRecebimento] = useState<Row[]>([])
@@ -517,6 +549,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       const sg = await supabase.from('seguros').select('*').order('data_renovacao')
       if (!sg.error) setSeguros((sg.data ?? []) as Row[])
     } catch { /* sem a tabela, a aba Seguros avisa sozinha */ }
+    // Laudos de vistoria (migration 0015): entrada e saída separados.
+    try {
+      const ld = await supabase.from('laudos_vistoria').select('*').order('contrato_id').order('tipo')
+      if (!ld.error) { setLaudos((ld.data ?? []) as Row[]); setLaudosProntos(true) }
+      else { setLaudos([]); setLaudosProntos(false) }
+    } catch { setLaudos([]); setLaudosProntos(false) }
+    try {
+      const df = await supabase.from('documentos_financeiros').select('*').order('data')
+      if (!df.error) setDocumentosFinanceiros((df.data ?? []) as Row[])
+    } catch { setDocumentosFinanceiros([]) }
     // Se alguma lista não carregou, avisa — antes a tela só mostrava zeros.
     // (A falta de linha em config_lembretes é normal no começo e não conta aqui.)
     const falhas = [i, c, co, b, ch, cs, a, au, cr, rp, ev].filter((r) => r.error)
@@ -1412,13 +1454,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   // --- Contas de consumo: registro + lançamento como cobrança ---
-  const [novaConta, setNovaConta] = useState({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO() })
+  const [novaConta, setNovaConta] = useState({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO(), status: 'pendente', parte_inquilina: 0, parte_proprietario: 0, observacao: '' })
+  const [editandoContaId, setEditandoContaId] = useState<number | null>(null)
   async function registrarContaConsumo(e: React.FormEvent) {
     e.preventDefault()
     limparMensagens()
     if (!novaConta.contrato_id) return setErro('Escolha o contrato da conta de consumo.')
     if (!(novaConta.valor_total > 0)) return setErro('Informe o valor total da conta.')
-    const { data: criado, error } = await supabase.from('contas_consumo').insert({
+    const payload: Record<string, unknown> = {
       contrato_id: Number(novaConta.contrato_id),
       tipo: novaConta.tipo,
       concessionaria: novaConta.concessionaria.trim() || null,
@@ -1427,12 +1470,53 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       valor_total: novaConta.valor_total,
       competencia: novaConta.vencimento.slice(0, 7),
       vencimento: novaConta.vencimento,
-      status: 'pendente',
-    }).select('id').single()
-    if (error) return setErro(erroAmigavel(error, 'Não consegui registrar a conta de consumo.'))
-    await registrarAuditoria('criar', 'contas_consumo', (criado as { id?: number } | null)?.id, `${novaConta.tipo} — ${formatarReais(novaConta.valor_total)}`)
-    setMsg('Conta de consumo registrada.')
-    setNovaConta({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO() })
+      status: novaConta.status,
+      parte_inquilina: novaConta.parte_inquilina || null,
+      parte_proprietario: novaConta.parte_proprietario || null,
+      observacao: novaConta.observacao.trim() || null,
+    }
+    let resultado = editandoContaId
+      ? await supabase.from('contas_consumo').update(payload).eq('id', editandoContaId).select('id').single()
+      : await supabase.from('contas_consumo').insert(payload).select('id').single()
+    if (resultado.error && /observacao|parte_inquilina|parte_proprietario|nao_receber|schema cache|check/i.test(resultado.error.message)) {
+      const { observacao: _o, parte_inquilina: _pi, parte_proprietario: _pp, ...semNovos } = payload
+      if (semNovos.status === 'nao_receber') semNovos.status = 'pendente'
+      resultado = editandoContaId
+        ? await supabase.from('contas_consumo').update(semNovos).eq('id', editandoContaId).select('id').single()
+        : await supabase.from('contas_consumo').insert(semNovos).select('id').single()
+      if (!resultado.error) setMsg('Conta salva sem os campos novos — rode a migration 0015 para observação, divisão e status não receber.')
+    }
+    if (resultado.error) return setErro(erroAmigavel(resultado.error, 'Não consegui registrar a conta de consumo.'))
+    await registrarAuditoria(editandoContaId ? 'editar' : 'criar', 'contas_consumo',
+      (resultado.data as { id?: number } | null)?.id, `${novaConta.tipo} — ${formatarReais(novaConta.valor_total)} — ${novaConta.status}`)
+    setMsg(editandoContaId ? 'Conta atualizada. Nada foi enviado.' : 'Conta de consumo registrada. Nada foi enviado.')
+    setEditandoContaId(null)
+    setNovaConta({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO(), status: 'pendente', parte_inquilina: 0, parte_proprietario: 0, observacao: '' })
+    carregar()
+  }
+
+  function editarContaConsumo(c: Row) {
+    limparMensagens()
+    setEditandoContaId(Number(c.id))
+    setNovaConta({
+      contrato_id: String(c.contrato_id ?? ''), tipo: String(c.tipo ?? 'luz'),
+      concessionaria: String(c.concessionaria ?? ''),
+      leitura_anterior: Number(c.leitura_anterior ?? 0), leitura_atual: Number(c.leitura_atual ?? 0),
+      valor_total: Number(c.valor_total ?? 0), vencimento: String(c.vencimento ?? hojeISO()).slice(0, 10),
+      status: String(c.status ?? 'pendente'),
+      parte_inquilina: Number(c.parte_inquilina ?? 0), parte_proprietario: Number(c.parte_proprietario ?? 0),
+      observacao: String(c.observacao ?? ''),
+    })
+    document.getElementById('form-conta-consumo')?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  async function excluirContaConsumo(c: Row) {
+    if (!confirm(`Excluir a conta ${String(c.tipo)} ${String(c.competencia ?? '')} de ${formatarReais(Number(c.valor_total ?? 0))}?`)) return
+    limparMensagens()
+    const { error } = await supabase.from('contas_consumo').delete().eq('id', Number(c.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui excluir a conta.'))
+    await registrarAuditoria('excluir', 'contas_consumo', Number(c.id), `${String(c.tipo)} ${String(c.competencia ?? '')}`)
+    setMsg('Conta excluída.')
     carregar()
   }
 
@@ -1473,7 +1557,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   // --- Demandas / chamados: registro com protocolo e classificação ---
-  const [novaDemanda, setNovaDemanda] = useState({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '' })
+  const [novaDemanda, setNovaDemanda] = useState({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '' })
   async function registrarDemanda(e: React.FormEvent) {
     e.preventDefault()
     limparMensagens()
@@ -1486,20 +1570,28 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       if (!data) { protocolo = candidato; break }
     }
     if (!protocolo) return setErro('Não consegui gerar o protocolo. Tente de novo.')
-    const { data: criado, error } = await supabase.from('chamados').insert({
+    const payloadDemanda: Record<string, unknown> = {
       contrato_id: Number(novaDemanda.contrato_id),
       protocolo,
       tipo: novaDemanda.tipo,
       titulo: novaDemanda.titulo.trim(),
       descricao: novaDemanda.descricao.trim(),
       prioridade: novaDemanda.prioridade,
-      status: 'aberto',
+      status: novaDemanda.responsavel_encaminhamento ? 'direcionado' : 'aberto',
       responsavel_lei: novaDemanda.responsavel_lei || null,
-    }).select('id').single()
+      origem: 'registro_administracao',
+      responsavel_encaminhamento: novaDemanda.responsavel_encaminhamento || null,
+      data_registro: hojeISO(),
+    }
+    let { data: criado, error } = await supabase.from('chamados').insert(payloadDemanda).select('id').single()
+    if (error && /origem|responsavel_encaminhamento|data_registro|schema cache/i.test(error.message)) {
+      const { origem: _o, responsavel_encaminhamento: _r, data_registro: _d, ...semNovos } = payloadDemanda
+      ;({ data: criado, error } = await supabase.from('chamados').insert(semNovos).select('id').single())
+    }
     if (error) return setErro(erroAmigavel(error, 'Não consegui registrar a demanda.'))
     await registrarAuditoria('criar', 'chamados', (criado as { id?: number } | null)?.id, `${protocolo} — ${novaDemanda.titulo.trim()}`)
     setMsg(`Demanda registrada! Protocolo ${protocolo}.${novaDemanda.responsavel_lei ? '' : ' Classifique de quem é a responsabilidade (locador ou inquilino) na aba Chamados.'}`)
-    setNovaDemanda({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '' })
+    setNovaDemanda({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '' })
     carregar()
   }
 
@@ -1541,6 +1633,108 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     await registrarAuditoria('fechar', 'chamados', Number(c.id), String(c.protocolo))
     setMsg('Chamado fechado.')
     carregar()
+  }
+
+
+  // --- Laudos de vistoria: entrada e saída em campinhos separados ---
+  type TipoLaudo = 'entrada' | 'saida'
+  interface FormLaudo {
+    numero: string; data_vistoria: string; data_assinatura: string; status: string
+    prazo_contestacao: string; contestacao_recebida_em: string; contestacao_status: string
+    itens_contestados: string; observacao: string; anexo_id: string
+  }
+  const LAUDO_VAZIO: FormLaudo = {
+    numero: '', data_vistoria: '', data_assinatura: '', status: 'pendente',
+    prazo_contestacao: '', contestacao_recebida_em: '', contestacao_status: 'nao_recebida',
+    itens_contestados: '', observacao: '', anexo_id: '',
+  }
+  const [formLaudos, setFormLaudos] = useState<Record<string, FormLaudo>>({})
+  const [arquivoLaudo, setArquivoLaudo] = useState<Record<string, File | null>>({})
+  const [salvandoLaudo, setSalvandoLaudo] = useState('')
+
+  function chaveLaudo(contratoId: number, tipo: TipoLaudo) { return `${contratoId}-${tipo}` }
+  function laudoDoContrato(contratoId: number, tipo: TipoLaudo): Row | undefined {
+    return laudos.find((l) => Number(l.contrato_id) === contratoId && String(l.tipo) === tipo)
+  }
+  function formDoLaudo(contratoId: number, tipo: TipoLaudo): FormLaudo {
+    const chave = chaveLaudo(contratoId, tipo)
+    if (formLaudos[chave]) return formLaudos[chave]
+    const l = laudoDoContrato(contratoId, tipo)
+    if (!l) return LAUDO_VAZIO
+    const data = (v: unknown) => (v ? String(v).slice(0, 10) : '')
+    return {
+      numero: String(l.numero ?? ''), data_vistoria: data(l.data_vistoria),
+      data_assinatura: data(l.data_assinatura), status: String(l.status ?? 'pendente'),
+      prazo_contestacao: data(l.prazo_contestacao),
+      contestacao_recebida_em: data(l.contestacao_recebida_em),
+      contestacao_status: String(l.contestacao_status ?? 'nao_recebida'),
+      itens_contestados: String(l.itens_contestados ?? ''),
+      observacao: String(l.observacao ?? ''),
+      anexo_id: l.anexo_id ? String(l.anexo_id) : '',
+    }
+  }
+  function mudarFormLaudo(contratoId: number, tipo: TipoLaudo, campo: keyof FormLaudo, valor: string) {
+    const chave = chaveLaudo(contratoId, tipo)
+    setFormLaudos((atual) => ({ ...atual, [chave]: { ...formDoLaudo(contratoId, tipo), [campo]: valor } }))
+  }
+
+  async function salvarLaudo(contrato: Row, tipo: TipoLaudo) {
+    limparMensagens()
+    const contratoId = Number(contrato.id)
+    const chave = chaveLaudo(contratoId, tipo)
+    const form = formDoLaudo(contratoId, tipo)
+    setSalvandoLaudo(chave)
+    try {
+      let anexoId: number | null = form.anexo_id ? Number(form.anexo_id) : null
+      const arquivo = arquivoLaudo[chave]
+      if (arquivo) {
+        const anexo = await enviarAnexo({
+          arquivo,
+          tipo: tipo === 'entrada' ? 'laudo_entrada' : 'laudo_saida',
+          inquilino_nome: String(contrato.inquilino_nome ?? 'Sem inquilina'),
+          contrato_id: contratoId,
+        })
+        anexoId = anexo.id
+        await registrarAuditoria('criar', 'anexos_contrato', anexo.id,
+          `${anexo.nome_arquivo} — ${tipo === 'entrada' ? 'Laudo de entrada' : 'Laudo de saída'}`)
+      }
+      const payload = {
+        contrato_id: contratoId,
+        imovel_id: contrato.imovel_id ? Number(contrato.imovel_id) : null,
+        tipo,
+        numero: form.numero.trim() || null,
+        data_vistoria: form.data_vistoria || null,
+        data_assinatura: form.data_assinatura || null,
+        status: form.status,
+        prazo_contestacao: tipo === 'entrada' ? (form.prazo_contestacao || null) : null,
+        contestacao_recebida_em: tipo === 'entrada' ? (form.contestacao_recebida_em || null) : null,
+        contestacao_status: tipo === 'entrada' ? form.contestacao_status : 'nao_recebida',
+        itens_contestados: tipo === 'entrada' ? (form.itens_contestados.trim() || null) : null,
+        observacao: form.observacao.trim() || null,
+        anexo_id: anexoId,
+        updated_at: new Date().toISOString(),
+      }
+      const { data: salvo, error } = await supabase
+        .from('laudos_vistoria')
+        .upsert(payload, { onConflict: 'contrato_id,tipo' })
+        .select('id').single()
+      if (error) {
+        return setErro(/laudos_vistoria|does not exist|schema cache/i.test(error.message)
+          ? 'A tabela de laudos ainda não existe — rode a migration 0015 no Supabase (SQL Editor).'
+          : erroAmigavel(error, 'Não consegui salvar o laudo.'))
+      }
+      await registrarAuditoria('salvar', 'laudos_vistoria', (salvo as { id?: number } | null)?.id,
+        `Laudo de ${tipo} — ${String(contrato.inquilino_nome)} — ${form.status}`)
+      setArquivoLaudo((atual) => ({ ...atual, [chave]: null }))
+      setFormLaudos((atual) => { const copia = { ...atual }; delete copia[chave]; return copia })
+      setMsg(`Laudo de ${tipo} salvo. Nada foi enviado para a inquilina.`)
+      carregar()
+      carregarAnexos()
+    } catch (err) {
+      setErro(erroAnexoAmigavel(err))
+    } finally {
+      setSalvandoLaudo('')
+    }
   }
 
   // --- Convites: Lucas gera o código; a pessoa cria a própria conta ---
@@ -2391,7 +2585,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const clientes = (() => {
     const mapa = new Map<string, {
       chave: string; nome: string; papeis: Set<string>; contratos: Row[]; imoveis: Row[]
-      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]
+      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]; laudos: Row[]; contas: Row[]; documentos: Row[]
       email: string; contato: string
     }>()
     const obter = (nomeBruto: unknown, papel: string) => {
@@ -2401,7 +2595,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       if (!mapa.has(chave)) {
         mapa.set(chave, {
           chave, nome, papeis: new Set(), contratos: [], imoveis: [], anexos: [],
-          seguros: [], cobrancas: [], chamados: [], email: '', contato: '',
+          seguros: [], cobrancas: [], chamados: [], laudos: [], contas: [], documentos: [], email: '', contato: '',
         })
       }
       const cliente = mapa.get(chave)!
@@ -2426,6 +2620,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           && !cliente.anexos.some((y) => y.id === x.id)))
         cliente.seguros.push(...seguros.filter((x) => Number(x.contrato_id) === Number(c.id)
           && !cliente.seguros.some((y) => y.id === x.id)))
+        cliente.laudos.push(...laudos.filter((x) => Number(x.contrato_id) === Number(c.id)
+          && !cliente.laudos.some((y) => y.id === x.id)))
+        cliente.contas.push(...consumo.filter((x) => Number(x.contrato_id) === Number(c.id)
+          && !cliente.contas.some((y) => y.id === x.id)))
+        cliente.documentos.push(...documentosFinanceiros.filter((x) => Number(x.contrato_id) === Number(c.id)
+          && !cliente.documentos.some((y) => y.id === x.id)))
       }
       if (inquilina) {
         inquilina.email ||= String(c.inquilino_email ?? '')
@@ -2829,11 +3029,23 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 </ul>
               )}
               <h3>Documentos e apólices</h3>
-              <p className="muted">{clienteDetalhe.anexos.length} anexo(s) • {clienteDetalhe.seguros.length} apólice(s) • {clienteDetalhe.cobrancas.length} cobrança(s) • {clienteDetalhe.chamados.length} chamado(s)</p>
+              <p className="muted">{clienteDetalhe.anexos.length} anexo(s) • {clienteDetalhe.laudos.length} laudo(s) de vistoria • {clienteDetalhe.seguros.length} apólice(s) • {clienteDetalhe.cobrancas.length} cobrança(s) • {clienteDetalhe.chamados.length} chamado(s)</p>
               {clienteDetalhe.anexos.length > 0 && (
                 <ul className="section-list">
                   {clienteDetalhe.anexos.map((a) => (
                     <li key={a.id}>{ROTULO_TIPO_ANEXO[a.tipo_documento]} — {a.nome_arquivo} <button className="btn-sm" onClick={() => void baixarAnexoClick(a)}>Baixar</button></li>
+                  ))}
+                </ul>
+              )}
+              {clienteDetalhe.laudos.length > 0 && (
+                <ul className="section-list">
+                  {clienteDetalhe.laudos.map((l) => (
+                    <li key={String(l.id)}>
+                      <strong>Laudo de {String(l.tipo) === 'entrada' ? 'entrada' : 'saída'}{l.numero ? ` nº ${String(l.numero)}` : ''}</strong>
+                      {' '}— vistoria {formatarData(l.data_vistoria)} — <StatusBadge valor={String(l.status)} rotulo={ROTULO_STATUS[String(l.status)] ?? String(l.status)} />
+                      {String(l.tipo) === 'entrada' && l.prazo_contestacao ? <span> • contestação até {formatarData(l.prazo_contestacao)}{l.contestacao_recebida_em ? `, recebida em ${formatarData(l.contestacao_recebida_em)}` : ''}</span> : null}
+                      {l.anexo_id ? <span> • PDF vinculado</span> : <span> • sem PDF vinculado ainda</span>}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -2844,8 +3056,28 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                 </ul>
               )}
+              <h3>Contas e espaços</h3>
+              <p className="muted">{clienteDetalhe.documentos.length} conta(s) de controle • {clienteDetalhe.contas.length} conta(s) de consumo • {clienteDetalhe.chamados.length} chamado(s) de manutenção/contestação. Nada aqui gera cobrança ou envio sozinho.</p>
+              {clienteDetalhe.documentos.length > 0 && (
+                <ul className="section-list">
+                  {clienteDetalhe.documentos.map((d) => (
+                    <li key={String(d.id)}><strong>{formatarReais(Number(d.valor ?? 0))}</strong> — {String(d.descricao)} <span className="muted">({formatarData(d.data)})</span></li>
+                  ))}
+                </ul>
+              )}
+              {clienteDetalhe.contas.length > 0 && (
+                <ul className="section-list">
+                  {clienteDetalhe.contas.map((c) => (
+                    <li key={String(c.id)}><strong>{ROTULO_TIPO_GERAL[String(c.tipo)] ?? String(c.tipo)} {String(c.competencia ?? '')}</strong> — {formatarReais(Number(c.valor_total ?? 0))}, venc. {formatarData(c.vencimento)} — <StatusBadge valor={String(c.status)} rotulo={ROTULO_STATUS[String(c.status)] ?? String(c.status)} />{c.observacao ? <span> — {String(c.observacao)}</span> : null}</li>
+                  ))}
+                </ul>
+              )}
               <div className="acao-linha">
+                <button onClick={() => setAba('Chamados')}>Manutenção</button>
+                <button onClick={() => setAba('Consumo')}>Contas de consumo</button>
+                <button onClick={() => setAba('Documentos & Relatórios')}>Documentos e contas</button>
                 <button onClick={() => setAba('Anexos')}>Abrir anexos</button>
+                <button onClick={() => setAba('Laudos de vistoria')}>Abrir laudos</button>
                 <button onClick={() => setAba('Seguros')}>Abrir seguros</button>
                 <button onClick={() => setClienteSelecionado('')}>Fechar pasta</button>
               </div>
@@ -3087,10 +3319,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <option value="administracao">Administração</option>
                 <option value="intermediacao">Intermediação</option>
                 <option value="termo">Termo</option>
+                <option value="laudo_entrada">Laudo de vistoria — entrada</option>
+                <option value="laudo_saida">Laudo de vistoria — saída</option>
+                <option value="contestacao">Contestação do laudo</option>
                 <option value="outro">Outro</option>
               </select>
             </label>
-            {anexoTipo === 'termo' && <p className="muted">Termos (ex.: termo de ciência da moradora, termo do armário) ficam na pasta da inquilina. Vincule de preferência ao contrato de locação.</p>}
+            {anexoTipo === 'termo' && <p className="muted">Termos (ex.: complementação de caução/entrega de chaves, ciência da moradora) ficam na pasta da inquilina. Vincule de preferência ao contrato de locação.</p>}
+            {(anexoTipo === 'laudo_entrada' || anexoTipo === 'laudo_saida') && <p className="muted">Laudo de entrada e de saída são campinhos separados na aba Laudos de vistoria. Vincule ao contrato de locação e depois selecione o PDF no campinho certo.</p>}
             <label>Inquilina (nome completo — pasta dos anexos; pode completar após a leitura)
               <input placeholder="Ex.: Suelyn Damaceno da Silva" value={anexoInquilino} onChange={(e) => setAnexoInquilino(e.target.value)} list="lista-inquilinas" />
               <datalist id="lista-inquilinas">
@@ -3213,6 +3449,93 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </div>
             ))
           )}
+        </section>
+      )}
+
+
+      {aba === 'Laudos de vistoria' && (
+        <section>
+          <h2 className="page-title">Laudos de vistoria</h2>
+          <p className="muted">Entrada e saída em campinhos separados, por contrato de locação. Tudo editável: data, assinatura, prazo e contestação da entrada, itens contestados e o PDF de cada laudo. A saída fica vazia/futura até a entrega do imóvel. Salvar aqui não envia nada para a inquilina.</p>
+          {!laudosProntos && (
+            <p className="erro-box">A tabela de laudos ainda não foi criada no banco — rode a migration 0015 no Supabase (SQL Editor). Os campinhos abaixo já mostram o formato; o salvamento libera após a migration.</p>
+          )}
+          {contratos.filter((c) => ehLocacao(c)).length === 0 ? (
+            <p className="muted">Nenhum contrato de locação cadastrado ainda.</p>
+          ) : contratos.filter((c) => ehLocacao(c)).map((contrato) => {
+            const imovel = imoveis.find((i) => Number(i.id) === Number(contrato.imovel_id))
+            return (
+              <div key={contrato.id as number}>
+                <h3>{imovel ? String(imovel.titulo) : `Contrato ${String(contrato.id)}`} — {String(contrato.inquilino_nome)}</h3>
+                <p className="muted">Proprietário: {String(contrato.locador_nome)} • Locação {formatarData(contrato.inicio)} a {formatarData(contrato.fim)} • <StatusBadge valor={String(contrato.status)} rotulo={ROTULO_STATUS[String(contrato.status)] ?? String(contrato.status)} /></p>
+                <div className="laudos-grid">
+                  {(['entrada', 'saida'] as const).map((tipo) => {
+                    const contratoId = Number(contrato.id)
+                    const chave = chaveLaudo(contratoId, tipo)
+                    const form = formDoLaudo(contratoId, tipo)
+                    const anexoAtual = anexos.find((a) => String(a.id) === form.anexo_id)
+                    const tipoAnexo = tipo === 'entrada' ? 'laudo_entrada' : 'laudo_saida'
+                    return (
+                      <div key={tipo} className="painel laudo-card">
+                        <h3>{tipo === 'entrada' ? 'Laudo de entrada' : 'Laudo de saída'}</h3>
+                        <p className="muted">{tipo === 'entrada'
+                          ? 'Vistoria de entrada assinada, prazo de contestação e itens contestados.'
+                          : 'Campo futuro: preencher e anexar o PDF na saída, comparando com a entrada.'}</p>
+                        <div className="form-grid laudo-form">
+                          <label>Número do laudo <input placeholder={tipo === 'entrada' ? 'Ex.: 18' : 'Na saída'} value={form.numero} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'numero', e.target.value)} /></label>
+                          <label>Status / assinatura
+                            <select value={form.status} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'status', e.target.value)}>
+                              <option value="pendente">Pendente</option>
+                              <option value="aguardando_assinatura">Aguardando assinatura</option>
+                              <option value="assinado">Assinado</option>
+                              <option value="contestado">Assinado e contestado</option>
+                              <option value="concluido">Concluído</option>
+                            </select>
+                          </label>
+                          <label>Data da vistoria <input type="date" value={form.data_vistoria} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'data_vistoria', e.target.value)} /></label>
+                          <label>Data da assinatura <input type="date" value={form.data_assinatura} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'data_assinatura', e.target.value)} /></label>
+                          {tipo === 'entrada' && (
+                            <>
+                              <label>Prazo de contestação <input type="date" value={form.prazo_contestacao} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'prazo_contestacao', e.target.value)} /></label>
+                              <label>Contestação recebida em <input type="date" value={form.contestacao_recebida_em} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'contestacao_recebida_em', e.target.value)} /></label>
+                              <label>Status da contestação
+                                <select value={form.contestacao_status} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'contestacao_status', e.target.value)}>
+                                  <option value="nao_recebida">Não recebida</option>
+                                  <option value="recebida">Recebida</option>
+                                  <option value="em_analise">Em análise</option>
+                                  <option value="respondida">Respondida</option>
+                                  <option value="encerrada">Encerrada</option>
+                                </select>
+                              </label>
+                              <label>Itens contestados <textarea rows={5} value={form.itens_contestados} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'itens_contestados', e.target.value)} placeholder="Um item por linha, com a classificação…" /></label>
+                            </>
+                          )}
+                          <label>PDF já guardado nos Anexos
+                            <select value={form.anexo_id} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'anexo_id', e.target.value)}>
+                              <option value="">Nenhum PDF vinculado ainda</option>
+                              {anexos.filter((a) => a.tipo_documento === tipoAnexo || String(a.id) === form.anexo_id).map((a) => (
+                                <option key={a.id} value={String(a.id)}>{a.nome_arquivo} — {a.inquilino_nome}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>Ou anexar PDF agora <input type="file" accept="application/pdf,.pdf" onChange={(e) => setArquivoLaudo((atual) => ({ ...atual, [chave]: e.target.files?.[0] ?? null }))} /></label>
+                          {arquivoLaudo[chave] && <p className="muted">PDF selecionado: {arquivoLaudo[chave]?.name} — sobe ao salvar.</p>}
+                          <label>Observação <textarea rows={3} value={form.observacao} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'observacao', e.target.value)} placeholder="Assinaturas, chaves, pendências…" /></label>
+                        </div>
+                        <div className="acao-linha">
+                          <button className="btn-gold" disabled={salvandoLaudo === chave} onClick={() => void salvarLaudo(contrato, tipo)}>
+                            {salvandoLaudo === chave ? 'Salvando…' : `Salvar laudo de ${tipo}`}
+                          </button>
+                          {anexoAtual && <button onClick={() => void baixarAnexoClick(anexoAtual)}>Baixar PDF</button>}
+                        </div>
+                        <p className="muted">{anexoAtual ? `PDF vinculado: ${anexoAtual.nome_arquivo}` : 'Sem PDF vinculado neste campinho ainda.'}</p>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
         </section>
       )}
 
@@ -3410,7 +3733,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="muted">A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p>
           <Tabela
             linhas={chamados}
-            colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'status']}
+            colunas={['protocolo', 'item_numero', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'responsavel_encaminhamento', 'data_registro', 'status']}
             vazio="Nenhum chamado. Registre uma demanda na aba Demandas."
             acoes={(c) => c.status === 'fechado' ? null : (
               <>
@@ -3479,26 +3802,42 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <option value="locatario">Do inquilino</option>
               </select>
             </label>
+            <label>Encaminhado para (quem decide/executa)
+              <select value={novaDemanda.responsavel_encaminhamento} onChange={(e) => setNovaDemanda({ ...novaDemanda, responsavel_encaminhamento: e.target.value })}>
+                <option value="">Ainda vou direcionar</option>
+                <option value="proprietario">Proprietário</option>
+                <option value="proprietario_porto_assistencia">Proprietário / assistência Porto</option>
+                <option value="condominio_sindico_via_proprietario">Condomínio/síndico via proprietário</option>
+                <option value="proprietario_decisao_sem_urgencia">Decisão do proprietário (sem urgência)</option>
+                <option value="somente_registro">Somente registro</option>
+              </select>
+            </label>
             <button type="submit">Registrar demanda</button>
           </form>
           <p>Demandas abertas: <strong>{chamadosAbertos.length}</strong> • Total de demandas: <strong>{chamados.length}</strong></p>
-          <Tabela linhas={chamados} colunas={['protocolo', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'status']} vazio="Nenhuma demanda registrada." />
+          <Tabela linhas={chamados} colunas={['protocolo', 'item_numero', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'responsavel_encaminhamento', 'data_registro', 'status']} vazio="Nenhuma demanda registrada." />
         </section>
       )}
 
       {aba === 'Consumo' && (
         <section>
           <h2 className="page-title">Consumo</h2>
-          <p className="muted">Contas de luz, água e gás do imóvel. Registre a conta e lance a cobrança quando for repassar à inquilina.</p>
+          <p className="muted">Contas de luz, água e gás do imóvel, editáveis, com divisão entre inquilina e proprietário. Só lance cobrança quando for repassar; conta “não receber” fica só como registro.</p>
           <Tabela
             linhas={consumo}
-            colunas={['id', 'tipo', 'concessionaria', 'leitura_anterior', 'leitura_atual', 'consumo', 'valor_total', 'vencimento', 'status']}
+            colunas={['id', 'tipo', 'competencia', 'concessionaria', 'valor_total', 'parte_inquilina', 'parte_proprietario', 'vencimento', 'status', 'observacao']}
             vazio="Nenhuma conta de consumo registrada."
-            acoes={(c) => c.status === 'pendente' && Number(c.valor_total) > 0 && !c.cobranca_id ? (
-              <button className="btn-sm" onClick={() => void lancarCobrancaConsumo(c)}>Lançar cobrança</button>
-            ) : null}
+            acoes={(c) => (
+              <>
+                <button className="btn-sm" onClick={() => editarContaConsumo(c)}>Editar</button>
+                {c.status === 'pendente' && Number(c.valor_total) > 0 && !c.cobranca_id && (
+                  <button className="btn-sm" onClick={() => void lancarCobrancaConsumo(c)}>Lançar cobrança</button>
+                )}
+                <button className="btn-sm btn-danger" onClick={() => void excluirContaConsumo(c)}>Excluir</button>
+              </>
+            )}
           />
-          <h3>Registrar conta de consumo</h3>
+          <h3 id="form-conta-consumo">{editandoContaId ? 'Editar conta de consumo' : 'Registrar conta de consumo'}</h3>
           <form onSubmit={registrarContaConsumo} className="form-narrow">
             <label>Contrato
               <select required value={novaConta.contrato_id} onChange={(e) => setNovaConta({ ...novaConta, contrato_id: e.target.value })}>
@@ -3521,7 +3860,23 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Leitura atual <input type="number" step="0.01" value={novaConta.leitura_atual || ''} onChange={(e) => setNovaConta({ ...novaConta, leitura_atual: Number(e.target.value) || 0 })} /></label>
             <label>Valor total da conta (R$) <input required type="number" min={0} step="0.01" value={novaConta.valor_total || ''} onChange={(e) => setNovaConta({ ...novaConta, valor_total: Number(e.target.value) || 0 })} /></label>
             <label>Vencimento <input required type="date" value={novaConta.vencimento} onChange={(e) => setNovaConta({ ...novaConta, vencimento: e.target.value })} /></label>
-            <button type="submit">Registrar conta</button>
+            <label>Status
+              <select value={novaConta.status} onChange={(e) => setNovaConta({ ...novaConta, status: e.target.value })}>
+                <option value="pendente">Pendente</option>
+                <option value="nao_receber">Não receber</option>
+                <option value="rateada">Rateada</option>
+                <option value="paga">Paga</option>
+                <option value="atrasada">Atrasada</option>
+              </select>
+            </label>
+            <label>Parte da inquilina (R$) <input type="number" min={0} step="0.01" value={novaConta.parte_inquilina || ''} onChange={(e) => setNovaConta({ ...novaConta, parte_inquilina: Number(e.target.value) || 0 })} /></label>
+            <label>Parte do proprietário (R$) <input type="number" min={0} step="0.01" value={novaConta.parte_proprietario || ''} onChange={(e) => setNovaConta({ ...novaConta, parte_proprietario: Number(e.target.value) || 0 })} /></label>
+            <label>Observação <textarea rows={3} value={novaConta.observacao} onChange={(e) => setNovaConta({ ...novaConta, observacao: e.target.value })} placeholder="Ex.: NÃO RECEBER, pendente de confirmação, divisão…" /></label>
+            <div className="acao-linha">
+              <button type="submit">{editandoContaId ? 'Salvar conta' : 'Registrar conta'}</button>
+              {editandoContaId && <button type="button" onClick={() => { setEditandoContaId(null); setNovaConta({ contrato_id: '', tipo: 'luz', concessionaria: '', leitura_anterior: 0, leitura_atual: 0, valor_total: 0, vencimento: hojeISO(), status: 'pendente', parte_inquilina: 0, parte_proprietario: 0, observacao: '' }) }}>Cancelar edição</button>}
+            </div>
+            <p className="muted">Conta marcada “não receber” não vira cobrança. Registrar/editar não envia nada para a inquilina.</p>
           </form>
           <h3>Calculadora proporcional</h3>
           <select value={calc.metodo} onChange={(e) => setCalc({ ...calc, metodo: e.target.value as typeof calc.metodo })}>
