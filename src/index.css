@@ -954,3 +954,19 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
 .previsao-toggle span { color:var(--cyan-strong); font-weight:800; font-size:13px; text-align:right; }
 .previsao-detalhe { margin-top:10px; font-size:14px; }
 @media (max-width:639px){ .previsao-toggle{align-items:flex-start;flex-direction:column;gap:4px}.previsao-toggle span{text-align:left} }
+
+
+/* Chamados: acompanhamento prático e recolhível (mobile primeiro) */
+.chamados-lista{display:grid;gap:10px}
+.chamado-card{border:1px solid var(--border);border-left:4px solid var(--cyan);border-radius:16px;background:var(--surface-muted);overflow:hidden}
+.chamado-resumo{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.chamado-resumo-texto{display:grid;gap:3px;min-width:0}.chamado-resumo-texto strong{overflow-wrap:anywhere}.chamado-resumo-texto small{color:var(--text-muted);overflow-wrap:anywhere}
+.chamado-resumo-status{display:flex;align-items:center;gap:8px}
+.chamado-detalhe{padding:0 14px 14px;border-top:1px solid var(--border)}
+.chamado-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:12px 0}
+.chamado-grade p{display:grid;gap:2px;margin:0;min-width:0}.chamado-grade span{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--text-muted)}.chamado-grade strong{overflow-wrap:anywhere}
+.chamado-descricao{white-space:pre-wrap;overflow-wrap:anywhere}.chamado-acoes{margin:12px 0}.chamado-acoes>*{flex:1 1 150px;min-height:44px}
+.chamado-form-painel{margin:12px 0;padding:14px}.chamado-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.chamado-form label{display:grid;gap:6px;min-width:0}.chamado-form .acao-linha{grid-column:1/-1}
+.chamado-timeline{margin-top:16px}.chamado-timeline h4{margin:0 0 8px}.chamado-timeline ol{list-style:none;margin:0;padding:0 0 0 16px;border-left:2px solid var(--border);display:grid;gap:12px}.chamado-timeline li{position:relative}.chamado-timeline li:before{content:'';position:absolute;left:-22px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--cyan)}.chamado-timeline small{color:var(--text-muted)}.chamado-timeline p{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.chamado-novo-acomp{border:1px solid var(--border);border-radius:14px;padding:12px;display:grid;gap:12px}.chamado-novo-acomp summary{cursor:pointer;font-weight:800}
+@media(max-width:640px){.chamado-grade,.chamado-form{grid-template-columns:minmax(0,1fr)}.chamado-resumo{padding:12px}.chamado-detalhe{padding:0 12px 12px}.chamado-acoes>*{flex-basis:calc(50% - 8px)}}
