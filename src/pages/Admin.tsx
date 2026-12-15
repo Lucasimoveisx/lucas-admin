@@ -3299,7 +3299,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     return resultados.slice(0, 14)
   })()
 
-  function renderMenuNovo(escuro = false) {
+  function renderMenuNovo() {
     const opcoes: { rotulo: string; descricao: string; acao: () => void }[] = [
       { rotulo: 'Imóvel', descricao: 'Cadastrar na carteira', acao: () => abrirNovoImovel() },
       { rotulo: 'Proprietário', descricao: 'Ligado ao imóvel', acao: () => abrirNovoProprietario() },
@@ -3314,7 +3314,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       { rotulo: 'Negócio em lote', descricao: 'Subir contratos juntos', acao: () => { setAba('Anexos'); irParaFormulario('form-anexo') } },
     ]
     return (
-      <div className={`menu-novo${escuro ? ' menu-novo-escuro' : ''}`}>
+      <div className="menu-novo">
         <button type="button" className="btn-novo-compacto" aria-haspopup="menu" aria-expanded={menuNovoAberto}
           onClick={() => setMenuNovoAberto((v) => !v)}>+ Novo <span aria-hidden="true">▾</span></button>
         {menuNovoAberto && (
@@ -3340,7 +3340,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
           <div className="busca-global">
             <label className="sr-only" htmlFor="busca-global">Buscar imóvel, contrato, cliente, chamado ou documento</label>
-            <input id="busca-global" type="search" autoComplete="off" placeholder="Buscar imóvel, cliente, chamado…"
+            <input id="busca-global" type="search" autoComplete="off" placeholder="Buscar…" title="Buscar imóvel, cliente, chamado, contrato ou documento"
               value={buscaGlobal}
               onChange={(e) => { setBuscaGlobal(e.target.value); setBuscaAberta(true) }}
               onFocus={() => setBuscaAberta(true)}
@@ -3591,7 +3591,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <h3>Fluxo rápido</h3>
             <p className="muted">Novo negócio: suba os PDFs em lote, revise uma vez e abra a pasta em Clientes. Envio automático: <strong>{config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</strong>. Cadastrar ou editar não envia convite, cobrança nem notificação.</p>
             <div className="acao-linha dashboard-actions-compactas">
-              {renderMenuNovo(true)}
+              <button type="button" className="btn-compacto" onClick={() => { setAba('Anexos'); irParaFormulario('form-anexo') }}>Subir PDFs em lote</button>
               <button type="button" className="btn-compacto" onClick={() => setAba('Clientes')}>Clientes</button>
               <button type="button" className="btn-compacto" onClick={() => setAba('Agenda')}>Agenda</button>
             </div>
