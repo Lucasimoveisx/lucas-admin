@@ -7,6 +7,7 @@ import Admin from './pages/Admin'
 import Locador from './pages/Locador'
 import Inquilino from './pages/Inquilino'
 import Portal from './pages/Portal'
+import { ConfirmacaoProvider } from './components/confirmacao'
 
 export default function App() {
   const [perfil, setPerfil] = useState<Profile | null>(null)
@@ -76,6 +77,7 @@ export default function App() {
   if (carregando) return <p className="pagina-simples">Carregando…</p>
 
   return (
+    <ConfirmacaoProvider>
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login onLogin={(p) => { setPerfil(p); setSemPerfil(false) }} />} />
@@ -107,5 +109,6 @@ export default function App() {
         <Route path="*" element={<p className="pagina-simples">Página não encontrada. <a href="/login">Voltar ao login</a></p>} />
       </Routes>
     </BrowserRouter>
+    </ConfirmacaoProvider>
   )
 }
