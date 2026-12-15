@@ -5,6 +5,7 @@
 // O relatório é montado na hora a partir das cobranças e dos documentos
 // anexados; nada do relatório é salvo em tabela. A exportação em PDF
 // usa a impressão do navegador (o usuário escolhe "Salvar como PDF").
+import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/auditoria'
@@ -29,6 +30,7 @@ type Row = Record<string, unknown>
 const MES_ATUAL = hojeISO().slice(0, 7)
 
 export default function DocumentosFinanceiros() {
+  const confirmarAcao = useConfirmacao()
   const [imoveis, setImoveis] = useState<Row[]>([])
   const [contratos, setContratos] = useState<Row[]>([])
   const [cobrancas, setCobrancas] = useState<Row[]>([])
@@ -151,7 +153,7 @@ export default function DocumentosFinanceiros() {
   }
 
   async function excluirClick(doc: DocumentoFinanceiro) {
-    if (!confirm(`Excluir "${doc.descricao}" (${rotuloMes(doc.competencia)})? O registro e o arquivo anexo, quando houver, serão apagados. Essa ação não pode ser desfeita.`)) return
+    if (!await confirmarAcao(`Excluir "${doc.descricao}" (${rotuloMes(doc.competencia)})? O registro e o arquivo anexo, quando houver, serão apagados. Essa ação não pode ser desfeita.`)) return
     limparMensagens()
     try {
       await excluirDocumento(doc)

@@ -1,3 +1,4 @@
+import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState, type ReactNode } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import StatusBadge from '../components/StatusBadge'
@@ -87,6 +88,26 @@ const ROTULO_CURTO: Record<string, string> = {
 // no desktop, 2 no celular), no estilo da referência aprovada por
 // Lucas, mantendo verde/dourado. Ícones são SVG próprios (sem lib).
 type Aba = (typeof ABAS)[number]
+const SLUG_ABA: Record<Aba, string> = {
+  'Visão Geral': 'visao-geral', Agenda: 'agenda', Clientes: 'clientes', Imóveis: 'imoveis',
+  Contatos: 'contatos', Contratos: 'contratos', Anexos: 'anexos', 'Laudos de vistoria': 'laudos',
+  Financeiro: 'financeiro', 'Documentos & Relatórios': 'documentos', Chamados: 'chamados',
+  Notificações: 'notificacoes', Demandas: 'demandas', 'Boletos & Pix': 'boletos-pix',
+  Consumo: 'consumo', Lembretes: 'lembretes', 'Backup & Segurança': 'backup',
+  'Gerenciador de acessos': 'acessos', Auditoria: 'auditoria', Seguros: 'seguros',
+}
+function abaDaUrl(): Aba {
+  try {
+    const slug = new URLSearchParams(window.location.search).get('aba')
+    return ABAS.find((a) => SLUG_ABA[a] === slug) ?? 'Visão Geral'
+  } catch { return 'Visão Geral' }
+}
+function clienteDaUrl(): string {
+  try { return new URLSearchParams(window.location.search).get('cliente') ?? '' } catch { return '' }
+}
+function normalizarBusca(texto: unknown): string {
+  return String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')
+}
 const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: string; icone: string; cor: number }[] }[] = [
   {
     titulo: 'Operação',
@@ -354,10 +375,46 @@ function colunaInexistente(err: unknown): string | null {
   return achado ? achado[1] : null
 }
 
-function Tabela({ linhas, colunas, vazio, acoes }: { linhas: Row[]; colunas: string[]; vazio?: string; acoes?: (linha: Row) => ReactNode }) {
+function Tabela({ linhas, colunas, vazio, acoes, cartoesMobile = false }: { linhas: Row[]; colunas: string[]; vazio?: string; acoes?: (linha: Row) => ReactNode; cartoesMobile?: boolean }) {
+  const [aberto, setAberto] = useState('')
   if (!linhas.length) return <p className="muted">{vazio ?? 'Nenhum registro.'}</p>
+  const celula = (l: Row, c: string) => (
+    c === 'status' ? <StatusBadge valor={String(l[c])} rotulo={formatarCelula(c, l[c])} />
+      : c === 'ativo' ? <StatusBadge valor={l[c] ? 'ativo' : 'inativo'} rotulo={formatarCelula(c, l[c])} />
+      : formatarCelula(c, l[c])
+  )
   return (
-    <div className="table-wrap">
+    <>
+    {cartoesMobile && (
+      <div className="cartoes-mobile" aria-label="Lista em cartões">
+        {linhas.map((l, i) => {
+          const chave = String(l.id ?? l.protocolo ?? i)
+          const expandido = aberto === chave
+          const resumo = colunas.slice(0, 4)
+          const detalhes = colunas.slice(4)
+          return (
+            <article key={chave} className="cartao-linha">
+              <button type="button" className="cartao-linha-resumo" aria-expanded={expandido}
+                onClick={() => setAberto(expandido ? '' : chave)}>
+                <span className="cartao-linha-texto">
+                  {resumo.map((c) => <span key={c}><small>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</small><strong>{celula(l, c)}</strong></span>)}
+                </span>
+                <span aria-hidden="true">{expandido ? '▴' : '▾'}</span>
+              </button>
+              {expandido && (
+                <div className="cartao-linha-detalhe">
+                  {detalhes.map((c) => (
+                    <p key={c}><span>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</span><strong>{celula(l, c)}</strong></p>
+                  ))}
+                  {acoes && <div className="acao-linha cartao-linha-acoes">{acoes(l)}</div>}
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </div>
+    )}
+    <div className={`table-wrap${cartoesMobile ? ' table-desktop' : ''}`}>
       <table>
         <thead><tr>{colunas.map((c) => <th key={c} className={COLUNAS_VALOR.has(c) ? 'num' : undefined}>{ROTULO_COLUNA[c] ?? c.replace(/_/g, ' ')}</th>)}{acoes && <th>Ações</th>}</tr></thead>
         <tbody>
@@ -373,6 +430,7 @@ function Tabela({ linhas, colunas, vazio, acoes }: { linhas: Row[]; colunas: str
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 
@@ -484,7 +542,41 @@ const STATUS_CHAMADO = [
 ] as const
 
 export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () => void }) {
-  const [aba, setAba] = useState<(typeof ABAS)[number]>('Visão Geral')
+  const confirmarAcao = useConfirmacao()
+  const [aba, setAbaState] = useState<Aba>(() => abaDaUrl())
+  const [clienteSelecionado, setClienteSelecionado] = useState(() => clienteDaUrl())
+  const [buscaGlobal, setBuscaGlobal] = useState('')
+  const [buscaAberta, setBuscaAberta] = useState(false)
+  const [instalarPrompt, setInstalarPrompt] = useState<Event | null>(null)
+  const [caucaoParcelas, setCaucaoParcelas] = useState<Row[]>([])
+  const [caucaoPronta, setCaucaoPronta] = useState(false)
+  const [assinaturaEditandoId, setAssinaturaEditandoId] = useState<number | null>(null)
+  const [assinaturaForm, setAssinaturaForm] = useState({ assinatura_status: 'assinado', assinantes: '', assinatura_data: '', assinatura_plataforma: '', assinatura_observacao: '' })
+  const [caucaoForm, setCaucaoForm] = useState({ id: 0, contrato_id: 0, descricao: 'Parcela da caução', valor: 0, data_prevista: '', data_deposito: '', status: 'prevista', comprovante_anexo_id: '', comprovante_descricao: '', observacao: '' })
+
+  function atualizarUrl(novaAba: Aba, cliente = clienteSelecionado, substituir = false) {
+    try {
+      const url = new URL(window.location.href)
+      if (novaAba === 'Visão Geral') url.searchParams.delete('aba')
+      else url.searchParams.set('aba', SLUG_ABA[novaAba])
+      if (novaAba === 'Clientes' && cliente) url.searchParams.set('cliente', cliente)
+      else url.searchParams.delete('cliente')
+      const destino = `${url.pathname}${url.search}${url.hash}`
+      if (destino !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        if (substituir) window.history.replaceState({ aba: novaAba, cliente }, '', destino)
+        else window.history.pushState({ aba: novaAba, cliente }, '', destino)
+      }
+    } catch { /* URL é apoio de navegação; nunca trava a tela */ }
+  }
+  function setAba(novaAba: Aba) {
+    setAbaState(novaAba)
+    atualizarUrl(novaAba, novaAba === 'Clientes' ? clienteSelecionado : '')
+  }
+  function selecionarCliente(chave: string) {
+    setClienteSelecionado(chave)
+    setAbaState('Clientes')
+    atualizarUrl('Clientes', chave)
+  }
   const [naoLidas, setNaoLidas] = useState(0)
   const [imoveis, setImoveis] = useState<Row[]>([])
   const [contratos, setContratos] = useState<Row[]>([])
@@ -587,6 +679,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       setTarefasAgenda([]); setConclusoesAgenda([]); setAgendaConfig(null); setAgendaPronta(false)
     }
     try {
+      const cp = await supabase.from('caucao_parcelas').select('*').order('data_prevista').order('id')
+      if (!cp.error) { setCaucaoParcelas((cp.data ?? []) as Row[]); setCaucaoPronta(true) }
+      else { setCaucaoParcelas([]); setCaucaoPronta(false) }
+    } catch { setCaucaoParcelas([]); setCaucaoPronta(false) }
+    try {
       const pp = await supabase.from('dashboard_pendencias').select('*')
       if (!pp.error) { setPreferenciasPendencias((pp.data ?? []) as Row[]); setPendenciasProntas(true) }
       else { setPreferenciasPendencias([]); setPendenciasProntas(false) }
@@ -606,6 +703,18 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     })()
     return () => { ativo = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const voltar = () => { setAbaState(abaDaUrl()); setClienteSelecionado(clienteDaUrl()) }
+    window.addEventListener('popstate', voltar)
+    return () => window.removeEventListener('popstate', voltar)
+  }, [])
+
+  useEffect(() => {
+    const capturar = (e: Event) => { e.preventDefault(); setInstalarPrompt(e) }
+    window.addEventListener('beforeinstallprompt', capturar)
+    return () => window.removeEventListener('beforeinstallprompt', capturar)
   }, [])
 
   // Selo de notificações não lidas na aba (atualiza a cada troca de aba).
@@ -952,7 +1061,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     if (String(c.status) === 'encerrado') return
     const vaiAtivar = String(c.status) !== 'ativo'
     const tipoRotulo = rotuloTipoContrato(tipoContrato(c)).toLowerCase()
-    const confirmado = confirm(
+    const confirmado = await confirmarAcao(
       vaiAtivar
         ? ehLocacao(c)
           ? `Tem certeza que quer ativar o contrato de locação de ${String(c.inquilino_nome)}? Ele passa a gerar cobranças e lembretes, e o código do Portal será criado.`
@@ -996,7 +1105,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   // inativo continua podendo receber contrato).
   async function alternarAtivoImovel(imovelRow: Row) {
     const atual = imovelRow.ativo !== false // linhas antigas contam como ativas
-    const confirmado = confirm(
+    const confirmado = await confirmarAcao(
       atual
         ? `Tem certeza que quer desativar o imóvel "${String(imovelRow.titulo)}"? Ele fica marcado como inativo na lista.`
         : `Tem certeza que quer ativar o imóvel "${String(imovelRow.titulo)}"?`,
@@ -1036,7 +1145,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       '',
       'Essa ação não pode ser desfeita. Para confirmar, digite EXCLUIR.',
     ].join('\n')
-    if (prompt(texto) !== 'EXCLUIR') return
+    if (!(await confirmarAcao({ titulo: 'Exclusão definitiva', mensagem: texto, confirmar: 'Excluir', perigo: true, textoDigitado: 'EXCLUIR' }))) return
     limparMensagens()
     try {
       const idsCobrancas = cobrancas.filter((x) => Number(x.contrato_id) === id).map((x) => Number(x.id))
@@ -1084,7 +1193,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       '',
       'Essa ação não pode ser desfeita. Para confirmar, digite EXCLUIR.',
     ].join('\n')
-    if (prompt(texto) !== 'EXCLUIR') return
+    if (!(await confirmarAcao({ titulo: 'Exclusão definitiva', mensagem: texto, confirmar: 'Excluir', perigo: true, textoDigitado: 'EXCLUIR' }))) return
     limparMensagens()
     try {
       const idsCobrancas = cobrancas
@@ -1130,7 +1239,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     if (!(reajusteIpca > 0)) return setErro('Informe o IPCA acumulado do período (em %).')
     const antigo = Number(contratoReajuste.aluguel)
     const novo = Number((antigo * (1 + reajusteIpca / 100)).toFixed(2))
-    if (!confirm(`Reajustar o aluguel de ${formatarReais(antigo)} para ${formatarReais(novo)} (IPCA ${reajusteIpca}%)? As próximas cobranças já saem com o valor novo.`)) return
+    if (!await confirmarAcao(`Reajustar o aluguel de ${formatarReais(antigo)} para ${formatarReais(novo)} (IPCA ${reajusteIpca}%)? As próximas cobranças já saem com o valor novo.`)) return
     const { error } = await supabase.from('contratos').update({ aluguel: novo }).eq('id', Number(contratoReajuste.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui aplicar o reajuste.'))
     await supabase.from('imoveis').update({ aluguel: novo }).eq('id', Number(contratoReajuste.imovel_id))
@@ -1221,7 +1330,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   async function cancelarCobranca(c: Row) {
-    if (!confirm(`Cancelar a cobrança "${String(c.descricao)}" de ${formatarReais(Number(c.valor))}? Ela não poderá ser cobrada depois.`)) return
+    if (!await confirmarAcao(`Cancelar a cobrança "${String(c.descricao)}" de ${formatarReais(Number(c.valor))}? Ela não poderá ser cobrada depois.`)) return
     limparMensagens()
     const { error } = await supabase.from('cobrancas').update({ status: 'cancelado' }).eq('id', Number(c.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui cancelar a cobrança.'))
@@ -1375,7 +1484,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   async function marcarTaxaRecebida(r: Row) {
-    if (!confirm(`Confirmar que a taxa de ${formatarReais(Number(r.taxa_valor))} (${String(r.competencia)}) foi recebida do locador?`)) return
+    if (!await confirmarAcao(`Confirmar que a taxa de ${formatarReais(Number(r.taxa_valor))} (${String(r.competencia)}) foi recebida do locador?`)) return
     limparMensagens()
     const { error } = await supabase.from('repasses').update({ pago_em: hojeISO() }).eq('id', Number(r.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui marcar a taxa como recebida.'))
@@ -1522,7 +1631,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   async function excluirContaConsumo(c: Row) {
-    if (!confirm(`Excluir a conta ${String(c.tipo)} ${String(c.competencia ?? '')} de ${formatarReais(Number(c.valor_total ?? 0))}?`)) return
+    if (!await confirmarAcao(`Excluir a conta ${String(c.tipo)} ${String(c.competencia ?? '')} de ${formatarReais(Number(c.valor_total ?? 0))}?`)) return
     limparMensagens()
     const { error } = await supabase.from('contas_consumo').delete().eq('id', Number(c.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui excluir a conta.'))
@@ -1637,7 +1746,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   async function fecharChamado(c: Row) {
-    if (!confirm(`Fechar o chamado ${String(c.protocolo)} — ${String(c.titulo)}?`)) return
+    if (!await confirmarAcao(`Fechar o chamado ${String(c.protocolo)} — ${String(c.titulo)}?`)) return
     limparMensagens()
     const { error } = await supabase.from('chamados').update({ status: 'fechado' }).eq('id', Number(c.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui fechar o chamado.'))
@@ -1773,7 +1882,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     }
   }
   async function revogar(id: number) {
-    if (!confirm('Revogar este convite? Ele não poderá mais ser usado.')) return
+    if (!await confirmarAcao('Revogar este convite? Ele não poderá mais ser usado.')) return
     limparMensagens()
     try {
       await revogarConvite(id)
@@ -1788,7 +1897,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   async function redefinirSenhaAcesso(a: Row) {
     const email = String(a.email ?? '')
     if (!email) return setErro('Este acesso não tem e-mail cadastrado.')
-    if (!confirm(`Enviar e-mail de redefinição de senha para ${email}? A pessoa cria a senha nova pelo link do e-mail.`)) return
+    if (!await confirmarAcao(`Enviar e-mail de redefinição de senha para ${email}? A pessoa cria a senha nova pelo link do e-mail.`)) return
     limparMensagens()
     const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` })
     if (error) return setErro(erroAmigavel(error, 'Não consegui enviar o e-mail. O envio pode ter batido no limite — tente de novo em alguns minutos.'))
@@ -1798,7 +1907,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   async function alternarAtivoAcesso(a: Row) {
     if (String(a.id) === perfil.id) return setErro('Você não pode desativar o próprio acesso.')
     const vaiDesativar = Boolean(a.ativo)
-    if (!confirm(vaiDesativar ? `Desativar o acesso de ${String(a.nome)}? A pessoa não entra mais até reativar.` : `Reativar o acesso de ${String(a.nome)}?`)) return
+    if (!await confirmarAcao(vaiDesativar ? `Desativar o acesso de ${String(a.nome)}? A pessoa não entra mais até reativar.` : `Reativar o acesso de ${String(a.nome)}?`)) return
     limparMensagens()
     const { error } = await supabase.from('profiles').update({ ativo: !vaiDesativar }).eq('id', String(a.id))
     if (error) return setErro(erroAmigavel(error, 'Não consegui mudar o acesso.'))
@@ -1829,7 +1938,6 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [loteContatoInquilina, setLoteContatoInquilina] = useState('')
   const [loteObservacao, setLoteObservacao] = useState('')
   const [buscaCliente, setBuscaCliente] = useState('')
-  const [clienteSelecionado, setClienteSelecionado] = useState('')
   const [historicoImovelId, setHistoricoImovelId] = useState<number | null>(null)
   const [historicoForm, setHistoricoForm] = useState({ id: 0, imovel_id: 0, contrato_id: 0, data_evento: hojeISO(), titulo: '', detalhe: '' })
 
@@ -2209,7 +2317,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   async function excluirAnexoClick(anexo: AnexoContrato) {
-    if (!confirm(`Excluir o anexo ${anexo.nome_arquivo}? O arquivo sai do armazenamento.`)) return
+    if (!await confirmarAcao(`Excluir o anexo ${anexo.nome_arquivo}? O arquivo sai do armazenamento.`)) return
     limparMensagens()
     try {
       await excluirAnexo(anexo)
@@ -2566,7 +2674,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   async function restaurar(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
     if (!f || !perfil.responsavel) return setErro('Só o responsável restaura backup.')
-    if (!confirm('Restaurar substitui todos os dados atuais. Confirmar?')) return
+    if (!await confirmarAcao('Restaurar substitui todos os dados atuais. Confirmar?')) return
     limparMensagens()
     try {
       const arquivo = JSON.parse(await f.text()) as BackupFile
@@ -2598,7 +2706,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const clientes = (() => {
     const mapa = new Map<string, {
       chave: string; nome: string; papeis: Set<string>; contratos: Row[]; imoveis: Row[]
-      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]; laudos: Row[]; contas: Row[]; documentos: Row[]; historico: Row[]
+      anexos: AnexoContrato[]; seguros: Row[]; cobrancas: Row[]; chamados: Row[]; laudos: Row[]; contas: Row[]; documentos: Row[]; historico: Row[]; caucao: Row[]
       email: string; contato: string
     }>()
     const obter = (nomeBruto: unknown, papel: string) => {
@@ -2608,7 +2716,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       if (!mapa.has(chave)) {
         mapa.set(chave, {
           chave, nome, papeis: new Set(), contratos: [], imoveis: [], anexos: [],
-          seguros: [], cobrancas: [], chamados: [], laudos: [], contas: [], documentos: [], historico: [], email: '', contato: '',
+          seguros: [], cobrancas: [], chamados: [], laudos: [], contas: [], documentos: [], historico: [], caucao: [], email: '', contato: '',
         })
       }
       const cliente = mapa.get(chave)!
@@ -2641,6 +2749,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           && !cliente.documentos.some((y) => y.id === x.id)))
         cliente.historico.push(...auditoria.filter((x) => Number(x.imovel_id) === Number(c.imovel_id)
           && !cliente.historico.some((y) => y.id === x.id)))
+        cliente.caucao.push(...caucaoParcelas.filter((x) => Number(x.contrato_id) === Number(c.id)
+          && !cliente.caucao.some((y) => y.id === x.id)))
       }
       if (inquilina) {
         inquilina.email ||= String(c.inquilino_email ?? '')
@@ -2846,7 +2956,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     carregar()
   }
   async function removerHistorico(item: Row) {
-    if (!window.confirm(`Excluir este lançamento do histórico?\n\n${String(item.titulo ?? item.acao)}`)) return
+    if (!await confirmarAcao(`Excluir este lançamento do histórico?\n\n${String(item.titulo ?? item.acao)}`)) return
     const { error } = await excluirHistorico(Number(item.id))
     if (error) { setErro(erroAmigavel(error, 'Não consegui excluir o lançamento.')); return }
     setMsg('Lançamento excluído do histórico.'); carregar()
@@ -2952,6 +3062,107 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   function abrirNovoLaudo(tipo: 'entrada' | 'saida' = 'entrada') {
     setAba('Laudos de vistoria'); irParaFormulario(`laudo-${tipo}`)
   }
+
+  function editarAssinatura(anexo: AnexoContrato) {
+    limparMensagens()
+    setAssinaturaEditandoId(anexo.id)
+    setAssinaturaForm({
+      assinatura_status: String(anexo.assinatura_status ?? 'assinado'),
+      assinantes: String(anexo.assinantes ?? ''),
+      assinatura_data: String(anexo.assinatura_data ?? ''),
+      assinatura_plataforma: String(anexo.assinatura_plataforma ?? ''),
+      assinatura_observacao: String(anexo.assinatura_observacao ?? ''),
+    })
+  }
+  async function salvarAssinatura(e: React.FormEvent, anexo: AnexoContrato) {
+    e.preventDefault(); limparMensagens()
+    const { error } = await supabase.from('anexos_contrato').update({
+      assinatura_status: assinaturaForm.assinatura_status,
+      assinantes: assinaturaForm.assinantes.trim() || null,
+      assinatura_data: assinaturaForm.assinatura_data || null,
+      assinatura_plataforma: assinaturaForm.assinatura_plataforma.trim() || null,
+      assinatura_observacao: assinaturaForm.assinatura_observacao.trim() || null,
+    }).eq('id', anexo.id)
+    if (error) return setErro(/assinatura_|assinantes/i.test(error.message)
+      ? 'Para salvar a assinatura, rode a migration 0018 no Supabase.'
+      : erroAmigavel(error, 'Não consegui salvar os dados da assinatura.'))
+    await registrarAuditoria('editar', 'anexos_contrato', anexo.id, `Assinatura — ${anexo.nome_arquivo}`)
+    setAssinaturaEditandoId(null); setMsg('Dados da assinatura salvos.'); carregarAnexos()
+  }
+  function novaParcelaCaucao(contrato: Row) {
+    limparMensagens()
+    setCaucaoForm({ id: 0, contrato_id: Number(contrato.id), descricao: 'Parcela da caução', valor: 0, data_prevista: hojeISO(), data_deposito: '', status: 'prevista', comprovante_anexo_id: '', comprovante_descricao: '', observacao: '' })
+  }
+  function editarParcelaCaucao(parcela: Row) {
+    limparMensagens()
+    setCaucaoForm({
+      id: Number(parcela.id), contrato_id: Number(parcela.contrato_id),
+      descricao: String(parcela.descricao ?? 'Parcela da caução'), valor: Number(parcela.valor ?? 0),
+      data_prevista: String(parcela.data_prevista ?? ''), data_deposito: String(parcela.data_deposito ?? ''),
+      status: String(parcela.status ?? 'prevista'),
+      comprovante_anexo_id: parcela.comprovante_anexo_id ? String(parcela.comprovante_anexo_id) : '',
+      comprovante_descricao: String(parcela.comprovante_descricao ?? ''), observacao: String(parcela.observacao ?? ''),
+    })
+  }
+  async function salvarParcelaCaucao(e: React.FormEvent) {
+    e.preventDefault(); limparMensagens()
+    if (!caucaoForm.contrato_id) return setErro('Escolha o contrato da caução.')
+    if (!(caucaoForm.valor > 0)) return setErro('Informe o valor da parcela da caução.')
+    const payload = {
+      contrato_id: caucaoForm.contrato_id,
+      descricao: caucaoForm.descricao.trim() || 'Parcela da caução',
+      valor: caucaoForm.valor,
+      data_prevista: caucaoForm.data_prevista || null,
+      data_deposito: caucaoForm.status === 'depositada' ? (caucaoForm.data_deposito || hojeISO()) : (caucaoForm.data_deposito || null),
+      status: caucaoForm.status,
+      comprovante_anexo_id: caucaoForm.comprovante_anexo_id ? Number(caucaoForm.comprovante_anexo_id) : null,
+      comprovante_descricao: caucaoForm.comprovante_descricao.trim() || null,
+      observacao: caucaoForm.observacao.trim() || null,
+      updated_at: new Date().toISOString(),
+    }
+    const { error } = caucaoForm.id
+      ? await supabase.from('caucao_parcelas').update(payload).eq('id', caucaoForm.id)
+      : await supabase.from('caucao_parcelas').insert(payload)
+    if (error) return setErro(/caucao_parcelas/i.test(error.message)
+      ? 'Para controlar a caução em parcelas, rode a migration 0018 no Supabase.'
+      : erroAmigavel(error, 'Não consegui salvar a parcela da caução.'))
+    await registrarAuditoria(caucaoForm.id ? 'editar' : 'criar', 'caucao_parcelas', caucaoForm.id || undefined, `${payload.descricao} — ${formatarReais(payload.valor)}`)
+    setCaucaoForm({ id: 0, contrato_id: 0, descricao: 'Parcela da caução', valor: 0, data_prevista: '', data_deposito: '', status: 'prevista', comprovante_anexo_id: '', comprovante_descricao: '', observacao: '' })
+    setMsg('Parcela da caução salva. Nada foi cobrado nem enviado.'); carregar()
+  }
+  async function excluirParcelaCaucao(parcela: Row) {
+    if (!(await confirmarAcao({ titulo: 'Excluir parcela da caução', mensagem: `Excluir "${String(parcela.descricao)}" de ${formatarReais(Number(parcela.valor ?? 0))}? O comprovante anexado não será apagado.`, confirmar: 'Excluir', perigo: true }))) return
+    limparMensagens()
+    const { error } = await supabase.from('caucao_parcelas').delete().eq('id', Number(parcela.id))
+    if (error) return setErro(erroAmigavel(error, 'Não consegui excluir a parcela.'))
+    await registrarAuditoria('excluir', 'caucao_parcelas', Number(parcela.id), String(parcela.descricao))
+    setMsg('Parcela da caução excluída.'); carregar()
+  }
+
+
+  type ResultadoBusca = { id: string; tipo: string; titulo: string; detalhe: string; abrir: () => void }
+  const resultadosBusca: ResultadoBusca[] = (() => {
+    const termo = normalizarBusca(buscaGlobal.trim())
+    if (termo.length < 2) return []
+    const bate = (...partes: unknown[]) => normalizarBusca(partes.join(' ')).includes(termo)
+    const resultados: ResultadoBusca[] = []
+    for (const cliente of clientes) if (bate(cliente.nome, cliente.email, cliente.contato, [...cliente.papeis].join(' ')))
+      resultados.push({ id: `cliente-${cliente.chave}`, tipo: 'Cliente', titulo: cliente.nome, detalhe: [...cliente.papeis].join(' • '), abrir: () => selecionarCliente(cliente.chave) })
+    for (const imovel of imoveis) if (bate(imovel.titulo, imovel.endereco, imovel.bairro, imovel.cidade, imovel.proprietario_nome, imovel.matricula))
+      resultados.push({ id: `imovel-${String(imovel.id)}`, tipo: 'Imóvel', titulo: String(imovel.titulo), detalhe: `${String(imovel.endereco ?? '')} • ${String(imovel.proprietario_nome ?? '')}`, abrir: () => { setAba('Imóveis'); setHistoricoImovelId(Number(imovel.id)) } })
+    for (const contrato of contratos) if (bate(contrato.id, contrato.inquilino_nome, contrato.locador_nome, rotuloTipoContrato(tipoContrato(contrato)), contrato.codigo_portal))
+      resultados.push({ id: `contrato-${String(contrato.id)}`, tipo: 'Contrato', titulo: `${rotuloTipoContrato(tipoContrato(contrato))} — ${String(contrato.inquilino_nome)}`, detalhe: `Proprietário: ${String(contrato.locador_nome)} • ${formatarReais(Number(contrato.aluguel ?? 0))}`, abrir: () => { setAba('Contratos'); editarContrato(contrato) } })
+    for (const chamado of chamados) if (bate(chamado.protocolo, chamado.titulo, chamado.descricao, chamado.status))
+      resultados.push({ id: `chamado-${String(chamado.id)}`, tipo: 'Chamado', titulo: `${String(chamado.protocolo)} — ${String(chamado.titulo)}`, detalhe: ROTULO_STATUS[String(chamado.status)] ?? String(chamado.status), abrir: () => setAba('Chamados') })
+    for (const anexo of anexos) if (bate(anexo.nome_arquivo, anexo.inquilino_nome, ROTULO_TIPO_ANEXO[anexo.tipo_documento], anexo.assinantes, anexo.assinatura_plataforma))
+      resultados.push({ id: `anexo-${anexo.id}`, tipo: 'Documento', titulo: anexo.nome_arquivo, detalhe: `${ROTULO_TIPO_ANEXO[anexo.tipo_documento]} • ${anexo.inquilino_nome}`, abrir: () => selecionarCliente(normalizarBusca(anexo.inquilino_nome).trim() ? anexo.inquilino_nome.toLocaleLowerCase('pt-BR') : '') })
+    for (const doc of documentosFinanceiros) if (bate(doc.descricao, doc.tipo, doc.competencia))
+      resultados.push({ id: `docfin-${String(doc.id)}`, tipo: 'Documento', titulo: String(doc.descricao), detalhe: `${formatarReais(Number(doc.valor ?? 0))} • ${formatarData(doc.data)}`, abrir: () => setAba('Documentos & Relatórios') })
+    for (const seguro of seguros) if (bate(seguro.numero_apolice, seguro.seguradora, seguro.observacao))
+      resultados.push({ id: `seguro-${String(seguro.id)}`, tipo: 'Seguro', titulo: `Apólice ${String(seguro.numero_apolice ?? '')}`, detalhe: String(seguro.seguradora ?? ''), abrir: () => setAba('Seguros') })
+    return resultados.slice(0, 14)
+  })()
+
   function renderMenuNovo(escuro = false) {
     const opcoes: { rotulo: string; descricao: string; acao: () => void }[] = [
       { rotulo: 'Imóvel', descricao: 'Cadastrar na carteira', acao: () => abrirNovoImovel() },
@@ -2991,6 +3202,26 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         <div className="header-inner">
           <h1 className="app-title">Administração <span>de Imóveis</span></h1>
           <p className="header-greeting">Olá, {perfil.nome} ({perfil.papel}{perfil.responsavel ? ' • responsável' : ''})</p>
+          <div className="busca-global">
+            <label className="sr-only" htmlFor="busca-global">Buscar imóvel, contrato, cliente, chamado ou documento</label>
+            <input id="busca-global" type="search" autoComplete="off" placeholder="Buscar imóvel, contrato, cliente, chamado ou documento…"
+              value={buscaGlobal}
+              onChange={(e) => { setBuscaGlobal(e.target.value); setBuscaAberta(true) }}
+              onFocus={() => setBuscaAberta(true)}
+              onBlur={() => window.setTimeout(() => setBuscaAberta(false), 180)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setBuscaAberta(false); if (e.key === 'Enter' && resultadosBusca[0]) { resultadosBusca[0].abrir(); setBuscaAberta(false) } }} />
+            {buscaAberta && buscaGlobal.trim().length >= 2 && (
+              <div className="busca-resultados" role="listbox" aria-label="Resultados da busca">
+                {resultadosBusca.length === 0 ? <p>Nenhum resultado para “{buscaGlobal}”.</p> : resultadosBusca.map((r) => (
+                  <button key={r.id} type="button" role="option" aria-selected="false"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => { r.abrir(); setBuscaAberta(false); setBuscaGlobal('') }}>
+                    <span>{r.tipo}</span><strong>{r.titulo}</strong><small>{r.detalhe}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <nav className="app-nav" aria-label="Seções principais">
             {ABAS_PRIMARIAS.map((a) => (
               <button key={a} onClick={() => setAba(a)} className={`tab${aba === a ? ' tab-active' : ''}`} aria-current={aba === a ? 'page' : undefined}>
@@ -3010,6 +3241,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             ))}
           </nav>
           <div className="header-actions">
+            {instalarPrompt && <button type="button" className="btn-ghost" onClick={() => { const promptInstalacao = instalarPrompt as Event & { prompt?: () => Promise<void> }; void promptInstalacao.prompt?.(); setInstalarPrompt(null) }}>Instalar app</button>}
             <a href="/portal" className="btn btn-ghost"><span className="tab-full">Portal do inquilino</span><span className="tab-short">Portal</span></a>
             <button className="btn-ghost" onClick={onSair}>Sair</button>
           </div>
@@ -3041,7 +3273,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
             <div className="dashboard-actions dashboard-actions-compactas" aria-label="Ações rápidas">
               {renderMenuNovo()}
-              <button type="button" className="btn-compacto" onClick={() => setAba('Clientes')}>Buscar</button>
+              <button type="button" className="btn-compacto" onClick={() => { window.scrollTo({ top: 0, behavior: 'smooth' }); window.setTimeout(() => document.getElementById('busca-global')?.focus(), 250) }}>Buscar</button>
               <button type="button" className="btn-compacto" onClick={() => setAba('Agenda')}>Agenda</button>
             </div>
           </div>
@@ -3323,7 +3555,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   key={cliente.chave}
                   type="button"
                   className={`cliente-card${clienteDetalhe?.chave === cliente.chave ? ' cliente-card-ativo' : ''}`}
-                  onClick={() => setClienteSelecionado(clienteDetalhe?.chave === cliente.chave ? '' : cliente.chave)}
+                  onClick={() => selecionarCliente(clienteDetalhe?.chave === cliente.chave ? '' : cliente.chave)}
                 >
                   <strong>{cliente.nome}</strong>
                   <span>{[...cliente.papeis].join(' • ')}</span>
@@ -3369,6 +3601,134 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                 </ul>
               )}
+              <h3>Assinaturas dos documentos</h3>
+              <p className="muted">Documento só entra aqui depois de assinado. Registre quem assinou, quando e em qual plataforma; tudo pode ser corrigido depois.</p>
+              {clienteDetalhe.anexos.length === 0 && clienteDetalhe.laudos.length === 0 ? (
+                <p className="muted">Nenhum documento assinado nesta pasta ainda.</p>
+              ) : (
+                <ul className="section-list assinatura-lista">
+                  {clienteDetalhe.anexos.map((a) => (
+                    <li key={`assinatura-${a.id}`}>
+                      <strong>{ROTULO_TIPO_ANEXO[a.tipo_documento]}</strong> — {a.nome_arquivo}
+                      <span className="assinatura-resumo">
+                        {' '}• {String(a.assinatura_status ?? 'assinado') === 'assinado' ? 'Assinado' : String(a.assinatura_status) === 'aguardando_assinatura' ? 'Aguardando assinatura' : 'Assinatura não aplicável'}
+                        {a.assinantes ? ` por ${a.assinantes}` : ''}
+                        {a.assinatura_data ? ` em ${formatarData(a.assinatura_data)}` : ''}
+                        {a.assinatura_plataforma ? ` • ${a.assinatura_plataforma}` : ''}
+                      </span>
+                      {a.assinatura_observacao ? <span className="muted"> — {a.assinatura_observacao}</span> : null}
+                      <span className="acao-linha mt-8">
+                        <button type="button" className="btn-sm" onClick={() => void baixarAnexoClick(a)}>Baixar PDF</button>
+                        <button type="button" className="btn-sm" onClick={() => editarAssinatura(a)}>Editar assinatura</button>
+                      </span>
+                      {assinaturaEditandoId === a.id && (
+                        <form onSubmit={(e) => void salvarAssinatura(e, a)} className="form-grid form-premium assinatura-form">
+                          <label>Status
+                            <select value={assinaturaForm.assinatura_status} onChange={(e) => setAssinaturaForm({ ...assinaturaForm, assinatura_status: e.target.value })}>
+                              <option value="assinado">Assinado</option>
+                              <option value="aguardando_assinatura">Aguardando assinatura</option>
+                              <option value="nao_aplicavel">Não aplicável</option>
+                            </select>
+                          </label>
+                          <label>Assinantes<input placeholder="Ex.: Claudio, Laís, Suelyn e Lucas" value={assinaturaForm.assinantes} onChange={(e) => setAssinaturaForm({ ...assinaturaForm, assinantes: e.target.value })} /></label>
+                          <label>Data da assinatura<input type="date" value={assinaturaForm.assinatura_data} onChange={(e) => setAssinaturaForm({ ...assinaturaForm, assinatura_data: e.target.value })} /></label>
+                          <label>Plataforma<input placeholder="Ex.: D4Sign, ZapSign, GOV.BR, papel" value={assinaturaForm.assinatura_plataforma} onChange={(e) => setAssinaturaForm({ ...assinaturaForm, assinatura_plataforma: e.target.value })} /></label>
+                          <label className="campo-longo">Observação<textarea rows={2} value={assinaturaForm.assinatura_observacao} onChange={(e) => setAssinaturaForm({ ...assinaturaForm, assinatura_observacao: e.target.value })} /></label>
+                          <div className="form-actions">
+                            <button type="submit">Salvar assinatura</button>
+                            <button type="button" onClick={() => setAssinaturaEditandoId(null)}>Cancelar</button>
+                          </div>
+                        </form>
+                      )}
+                    </li>
+                  ))}
+                  {clienteDetalhe.laudos.map((l) => (
+                    <li key={`assinatura-laudo-${String(l.id)}`}>
+                      <strong>Laudo de {String(l.tipo) === 'entrada' ? 'entrada' : 'saída'}{l.numero ? ` nº ${String(l.numero)}` : ''}</strong>
+                      <span className="assinatura-resumo"> • <StatusBadge valor={String(l.status)} rotulo={ROTULO_STATUS[String(l.status)] ?? String(l.status)} />
+                      {l.data_assinatura ? ` • assinado em ${formatarData(l.data_assinatura)}` : ''}</span>
+                      <span className="acao-linha mt-8"><button type="button" className="btn-sm" onClick={() => setAba('Laudos de vistoria')}>Editar no laudo</button></span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <h3>Caução em parcelas</h3>
+              {!caucaoPronta && <p className="aviso">Para salvar as parcelas, rode a migration 0018 no Supabase. A tela já mostra o total do contrato.</p>}
+              {clienteDetalhe.contratos.filter((c) => ehLocacao(c) && (Number(c.caucao_valor ?? 0) > 0 || clienteDetalhe.caucao.some((x) => Number(x.contrato_id) === Number(c.id)))).length === 0 ? (
+                <p className="muted">Nenhum contrato de locação com caução nesta pasta.</p>
+              ) : clienteDetalhe.contratos.filter((c) => ehLocacao(c) && (Number(c.caucao_valor ?? 0) > 0 || clienteDetalhe.caucao.some((x) => Number(x.contrato_id) === Number(c.id)))).map((contrato) => {
+                const parcelas = clienteDetalhe.caucao.filter((x) => Number(x.contrato_id) === Number(contrato.id))
+                const total = Number(contrato.caucao_valor ?? 0)
+                const depositado = parcelas.filter((x) => String(x.status) === 'depositada').reduce((soma, x) => soma + Number(x.valor ?? 0), 0)
+                const falta = Math.max(0, total - depositado)
+                return (
+                  <div key={`caucao-${String(contrato.id)}`} className="caucao-bloco">
+                    <p><strong>Contrato {String(contrato.id)} — {String(contrato.inquilino_nome)}</strong></p>
+                    <div className="caucao-resumo">
+                      <span>Total <strong>{formatarReais(total)}</strong></span>
+                      <span>Depositado <strong>{formatarReais(depositado)}</strong></span>
+                      <span>Falta <strong>{formatarReais(falta)}</strong></span>
+                    </div>
+                    {parcelas.length === 0 ? <p className="muted">Nenhuma parcela registrada ainda. Adicione os depósitos com data e comprovante.</p> : (
+                      <ul className="section-list">
+                        {parcelas.map((parcela) => {
+                          const comprovante = anexos.find((a) => a.id === Number(parcela.comprovante_anexo_id))
+                          return (
+                            <li key={String(parcela.id)}>
+                              <strong>{String(parcela.descricao)}</strong> — {formatarReais(Number(parcela.valor ?? 0))}
+                              {' '}• {String(parcela.status) === 'depositada' ? `depositada em ${formatarData(parcela.data_deposito)}` : String(parcela.status) === 'cancelada' ? 'cancelada' : `prevista para ${formatarData(parcela.data_prevista)}`}
+                              {parcela.comprovante_descricao ? <span> • comprovante: {String(parcela.comprovante_descricao)}</span> : null}
+                              {comprovante ? <span> • arquivo: {comprovante.nome_arquivo}</span> : null}
+                              {parcela.observacao ? <span className="muted"> — {String(parcela.observacao)}</span> : null}
+                              <span className="acao-linha mt-8">
+                                {comprovante && <button type="button" className="btn-sm" onClick={() => void baixarAnexoClick(comprovante)}>Baixar comprovante</button>}
+                                <button type="button" className="btn-sm" onClick={() => editarParcelaCaucao(parcela)}>Editar</button>
+                                <button type="button" className="btn-sm btn-danger" onClick={() => void excluirParcelaCaucao(parcela)}>Excluir</button>
+                              </span>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                    <div className="acao-linha mt-8">
+                      <button type="button" className="btn-sm btn-add-inline" onClick={() => novaParcelaCaucao(contrato)}>+ Parcela da caução</button>
+                      <button type="button" className="btn-sm" onClick={() => abrirNovoDocumento(contrato)}>+ Comprovante em PDF</button>
+                    </div>
+                    {caucaoForm.contrato_id === Number(contrato.id) && (
+                      <form onSubmit={(e) => void salvarParcelaCaucao(e)} className="form-grid form-premium caucao-form">
+                        <label>Descrição<input required value={caucaoForm.descricao} onChange={(e) => setCaucaoForm({ ...caucaoForm, descricao: e.target.value })} /></label>
+                        <label>Valor (R$)<input required type="number" min={0} step="0.01" value={caucaoForm.valor || ''} onChange={(e) => setCaucaoForm({ ...caucaoForm, valor: Number(e.target.value) || 0 })} /></label>
+                        <label>Status
+                          <select value={caucaoForm.status} onChange={(e) => setCaucaoForm({ ...caucaoForm, status: e.target.value })}>
+                            <option value="prevista">Prevista</option>
+                            <option value="depositada">Depositada</option>
+                            <option value="pendente">Pendente</option>
+                            <option value="cancelada">Cancelada</option>
+                          </select>
+                        </label>
+                        <label>Data prevista<input type="date" value={caucaoForm.data_prevista} onChange={(e) => setCaucaoForm({ ...caucaoForm, data_prevista: e.target.value })} /></label>
+                        <label>Data do depósito<input type="date" value={caucaoForm.data_deposito} onChange={(e) => setCaucaoForm({ ...caucaoForm, data_deposito: e.target.value })} /></label>
+                        <label>Comprovante anexado
+                          <select value={caucaoForm.comprovante_anexo_id} onChange={(e) => setCaucaoForm({ ...caucaoForm, comprovante_anexo_id: e.target.value })}>
+                            <option value="">Sem arquivo / só descrição</option>
+                            {anexos.filter((a) => Number(a.contrato_id) === Number(contrato.id) || a.tipo_documento === 'comprovante_caucao').map((a) => (
+                              <option key={a.id} value={String(a.id)}>{ROTULO_TIPO_ANEXO[a.tipo_documento]} — {a.nome_arquivo}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>Descrição do comprovante<input placeholder="Ex.: Pix recebido, comprovante no WhatsApp" value={caucaoForm.comprovante_descricao} onChange={(e) => setCaucaoForm({ ...caucaoForm, comprovante_descricao: e.target.value })} /></label>
+                        <label className="campo-longo">Observação<textarea rows={2} value={caucaoForm.observacao} onChange={(e) => setCaucaoForm({ ...caucaoForm, observacao: e.target.value })} /></label>
+                        <div className="form-actions">
+                          <button type="submit">{caucaoForm.id ? 'Salvar parcela' : 'Adicionar parcela'}</button>
+                          <button type="button" onClick={() => setCaucaoForm({ id: 0, contrato_id: 0, descricao: 'Parcela da caução', valor: 0, data_prevista: '', data_deposito: '', status: 'prevista', comprovante_anexo_id: '', comprovante_descricao: '', observacao: '' })}>Cancelar</button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )
+              })}
+
               <h3>Documentos e apólices</h3>
               <p className="muted">{clienteDetalhe.anexos.length} anexo(s) • {clienteDetalhe.laudos.length} laudo(s) de vistoria • {clienteDetalhe.seguros.length} apólice(s) • {clienteDetalhe.cobrancas.length} cobrança(s) • {clienteDetalhe.chamados.length} chamado(s)</p>
               {clienteDetalhe.anexos.length > 0 && (
@@ -3423,7 +3783,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <button onClick={() => setAba('Anexos')}>Abrir anexos</button>
                 <button onClick={() => setAba('Laudos de vistoria')}>Abrir laudos</button>
                 <button onClick={() => setAba('Seguros')}>Abrir seguros</button>
-                <button onClick={() => setClienteSelecionado('')}>Fechar pasta</button>
+                <button onClick={() => selecionarCliente('')}>Fechar pasta</button>
               </div>
             </div>
           )}
@@ -3493,7 +3853,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button className="btn-add btn-add-sec" onClick={() => abrirNovoImovel()}>+ Novo imóvel</button>
           </div></div>
           <p className="muted">O contrato liga o imóvel à inquilina e ao proprietário. O código do portal é criado sozinho no cadastro — é com ele que a inquilina entra no Portal.</p>
-          <Tabela
+          <Tabela cartoesMobile
             linhas={contratos}
             colunas={['id', 'tipo', 'inquilino_nome', 'locador_nome', 'inicio', 'fim', 'dia_vencimento', 'aluguel', 'taxa_a_partir_do_aluguel', 'codigo_portal', 'status']}
             vazio="Nenhum contrato. Cadastre o primeiro no formulário abaixo."
@@ -3682,6 +4042,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <option value="laudo_entrada">Laudo de vistoria — entrada</option>
                 <option value="laudo_saida">Laudo de vistoria — saída</option>
                 <option value="contestacao">Contestação do laudo</option>
+                <option value="comprovante_caucao">Comprovante de caução</option>
                 <option value="outro">Outro</option>
               </select>
             </label>
@@ -3910,7 +4271,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button className="btn-add btn-add-sec" onClick={() => abrirNovaConta()}>+ Nova conta</button>
           </div></div>
           <p className="muted">Aqui nascem as cobranças do mês, a baixa quando o aluguel entra e o demonstrativo do locador. O aluguel é pago direto ao locador — a administração só controla.</p>
-          <Tabela
+          <Tabela cartoesMobile
             linhas={cobrancas}
             colunas={['id', 'competencia', 'tipo', 'descricao', 'valor', 'vencimento', 'pago_em', 'status']}
             vazio="Nenhuma cobrança. Gere as cobranças do mês quando houver um contrato ativo."
@@ -4014,7 +4375,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
             <button type="submit">Gerar demonstrativo</button>
           </form>
-          <Tabela
+          <Tabela cartoesMobile
             linhas={repasses.map((r) => ({ ...r, contrato_id: `Contrato ${String(r.contrato_id)} — ${String(contratos.find((c) => Number(c.id) === Number(r.contrato_id))?.inquilino_nome ?? '')}` }))}
             colunas={['contrato_id', 'competencia', 'bruto', 'taxa_pct', 'taxa_valor', 'liquido', 'pago_em']}
             vazio="Nenhum demonstrativo gerado ainda."
@@ -4103,7 +4464,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button className="btn-add" onClick={() => abrirNovoChamado()}>+ Novo chamado</button>
           </div></div>
           <p className="muted">A administração recebe, classifica (arts. 22/23 da Lei do Inquilinato) e direciona — não orça, não contrata e não gerencia obra.</p>
-          <Tabela
+          <Tabela cartoesMobile
             linhas={chamados}
             colunas={['protocolo', 'item_numero', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'responsavel_encaminhamento', 'data_registro', 'status']}
             vazio="Nenhum chamado. Registre uma demanda na aba Demandas."

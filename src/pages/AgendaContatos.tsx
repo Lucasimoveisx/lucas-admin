@@ -9,6 +9,7 @@
 // já vem preenchido dele — ou ser avulso, sem vínculo nenhum. O
 // preenchimento é só uma ajuda: depois de preencher, o usuário pode
 // mudar o endereço (ou o nome) à vontade.
+import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/auditoria'
@@ -37,6 +38,7 @@ function montarEndereco(imovel: Row): string {
 }
 
 export default function AgendaContatos() {
+  const confirmarAcao = useConfirmacao()
   const [imoveis, setImoveis] = useState<Row[]>([])
   const [contratos, setContratos] = useState<Row[]>([])
   const [contatos, setContatos] = useState<AgendaContato[]>([])
@@ -189,7 +191,7 @@ export default function AgendaContatos() {
   }
 
   async function excluirClick(c: AgendaContato) {
-    if (!confirm(`Excluir o contato "${c.nome}" (${rotuloTipoContato(c.tipo)})? Essa ação não pode ser desfeita.`)) return
+    if (!await confirmarAcao(`Excluir o contato "${c.nome}" (${rotuloTipoContato(c.tipo)})? Essa ação não pode ser desfeita.`)) return
     limparMensagens()
     try {
       await excluirContato(c.id)

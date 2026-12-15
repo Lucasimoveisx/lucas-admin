@@ -6,6 +6,7 @@
 // A notificação nasce sozinha por trigger em `chamados` (migration
 // 0010): quando a inquilina abre um chamado, a notificação aparece
 // aqui. A administração não é avisada do que ela mesma abriu.
+import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState } from 'react'
 import { registrarAuditoria } from '../lib/auditoria'
 import { formatarDataHora } from '../lib/formatar'
@@ -29,6 +30,7 @@ import {
 type FiltroLida = 'todas' | 'nao_lidas' | 'lidas'
 
 export default function Notificacoes() {
+  const confirmarAcao = useConfirmacao()
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
   const [config, setConfig] = useState<ConfigNotificacao[]>([])
   const [naoLidas, setNaoLidas] = useState(0)
@@ -108,7 +110,7 @@ export default function Notificacoes() {
   }
 
   async function excluirClick(n: Notificacao) {
-    if (!confirm(`Excluir esta notificação ("${n.titulo}")? Essa ação não pode ser desfeita.`)) return
+    if (!await confirmarAcao(`Excluir esta notificação ("${n.titulo}")? Essa ação não pode ser desfeita.`)) return
     limparMensagens()
     try {
       await excluirNotificacao(n.id)

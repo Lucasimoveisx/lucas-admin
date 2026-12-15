@@ -14,6 +14,7 @@
 // - filtros por categoria e por contrato.
 // O estado fica no banco (tarefas_agenda, agenda_conclusoes,
 // agenda_config) — a Alice vê o mesmo que o Lucas.
+import { useConfirmacao } from '../components/confirmacao'
 import { useMemo, useState, type FormEvent } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import { formatarData, formatarDataHora, formatarReais, hojeISO, somarDias } from '../lib/formatar'
@@ -82,6 +83,7 @@ function mesSeguinte(mes: string, delta: number): string {
 }
 
 export default function Agenda(props: AgendaProps) {
+  const confirmarAcao = useConfirmacao()
   const { eventos, resolvidos, tarefas, contratos, agendaPronta, agendaConfig, categoriasDesligadas, configLembretes, historicoEnvios, onRecarregar, onIrParaAba } = props
   const hoje = hojeISO()
   const [mes, setMes] = useState(mesAtualISO())
@@ -219,7 +221,7 @@ export default function Agenda(props: AgendaProps) {
   }
 
   async function excluirTarefa(id: number, titulo: string) {
-    if (!confirm(`Excluir a tarefa "${titulo}"?`)) return
+    if (!await confirmarAcao(`Excluir a tarefa "${titulo}"?`)) return
     limpar()
     const { error } = await supabase.from('tarefas_agenda').delete().eq('id', id)
     if (error) return setErroLocal('Não consegui excluir a tarefa.')

@@ -7,6 +7,7 @@
 // preencher o formulário — nunca inventa dado que não foi lido; o que
 // faltar fica em branco para preencher à mão. O lembrete de renovação
 // aparece na Agenda (30 dias antes, 7 dias antes e no dia).
+import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/auditoria'
@@ -35,6 +36,7 @@ type Row = Record<string, unknown>
 const DIAS_AVISO_PROXIMO = 60
 
 export default function Seguros() {
+  const confirmarAcao = useConfirmacao()
   const [imoveis, setImoveis] = useState<Row[]>([])
   const [contratos, setContratos] = useState<Row[]>([])
   const [seguros, setSeguros] = useState<Seguro[]>([])
@@ -265,7 +267,7 @@ export default function Seguros() {
   }
 
   async function excluirClick(s: Seguro) {
-    if (!confirm(`Excluir a apólice ${s.numero_apolice} (${s.seguradora})? O registro e o PDF anexo, quando houver, serão apagados. Essa ação não pode ser desfeita.`)) return
+    if (!await confirmarAcao(`Excluir a apólice ${s.numero_apolice} (${s.seguradora})? O registro e o PDF anexo, quando houver, serão apagados. Essa ação não pode ser desfeita.`)) return
     limparMensagens()
     try {
       await excluirSeguro(s)
