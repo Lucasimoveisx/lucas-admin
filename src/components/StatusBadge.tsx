@@ -29,6 +29,8 @@ const TOM_POR_VALOR: Record<string, string> = {
   expirado: 'perigo',
   revogado: 'perigo',
   direcionado: 'info',
+  agendado: 'info',
+  em_andamento: 'info',
   locacao: 'info',
   administracao: 'info',
   intermediacao: 'info',
