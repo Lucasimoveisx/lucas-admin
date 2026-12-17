@@ -64,7 +64,7 @@ export const CATEGORIAS: { valor: CategoriaEvento; rotulo: string; descricao: st
   { valor: 'cobranca', rotulo: 'Cobrança', descricao: 'Enviar, vencer, tolerância e atraso das cobranças.' },
   { valor: 'demonstrativo', rotulo: 'Demonstrativo', descricao: 'Pedir demonstrativos aos proprietários e enviar o demonstrativo mensal.' },
   { valor: 'chaves', rotulo: 'Chaves', descricao: 'Entrega de chaves de um contrato novo.' },
-  { valor: 'laudo', rotulo: 'Laudo', descricao: 'Prazo de contestação do laudo de vistoria (5 dias corridos).' },
+  { valor: 'laudo', rotulo: 'Laudo', descricao: 'Prazo de apontamentos pós-entrega do laudo de vistoria (5 dias corridos).' },
   { valor: 'contrato', rotulo: 'Contrato', descricao: 'Reajuste anual, aviso de 30 dias e fim da vigência.' },
   { valor: 'chamado', rotulo: 'Chamado', descricao: 'Demandas abertas de inquilinos e proprietários.' },
   { valor: 'seguro', rotulo: 'Seguro', descricao: 'Renovação da apólice de seguro (incêndio) — 30 dias antes, 7 dias antes e no dia.' },
@@ -219,7 +219,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
           'Confira se os 3 contratos estão assinados (locação, administração e intermediação).',
           'Confira o comprovante da caução: o valor cheio tem que estar na poupança do proprietário antes de entregar as chaves.',
           'Confira se o seguro incêndio está contratado e o prêmio pago.',
-          'Entregue o laudo de vistoria à inquilina e anote o prazo de contestação (5 dias corridos).',
+          'Entregue o laudo de vistoria à inquilina e anote o prazo de apontamentos pós-entrega (5 dias corridos).',
           'Registre a leitura dos medidores (luz, água e gás) e as chaves e controles entregues.',
           'Entregue a convenção e o regimento do condomínio e explique as regras da portaria.',
         ],
@@ -230,7 +230,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
     // não gera laudo, reajuste, fim de vigência nem ciclo mensal.
     if (String(contrato.status) !== 'ativo') continue
 
-    // Prazo de contestação do laudo: 5 dias corridos após as chaves.
+    // Prazo de apontamentos pós-entrega do laudo: 5 dias corridos após as chaves.
     if (inicioContrato) {
       const prazoLaudo = somarDias(inicioContrato, 5)
       if (dentro(prazoLaudo, inicio, fim)) {
@@ -238,14 +238,14 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
           ...base,
           id: `contrato-${cid}-laudo`,
           data: prazoLaudo,
-          titulo: `Fim do prazo de contestação do laudo — ${inquilino}`,
+          titulo: `Fim do prazo de apontamentos do laudo — ${inquilino}`,
           categoria: 'laudo',
           prioridade: 'media',
           detalhes: `${imovel} • chaves em ${formatarData(inicioContrato)} • prazo de 5 dias corridos termina hoje`,
           passos: [
-            'Veja se a inquilina contestou algum item do laudo (ela tem 5 dias corridos a partir das chaves).',
-            'Se contestou, responda item por item e registre a resposta.',
-            'Se não contestou, o laudo vale como está — guarde a confirmação.',
+            'Veja se a inquilina apontou algum item pós-entrega (ela tem 5 dias corridos a partir das chaves).',
+            'Se apontou, classifique e responda item por item: divergência do laudo vira manutenção; o que já constava no laudo é só registro.',
+            'Se não apontou nada, o laudo vale como está — guarde a confirmação.',
           ],
         })
       }
@@ -555,8 +555,23 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
 
   // ---------------------------------------------------------- chamados
   const STATUS_ABERTO = ['aberto', 'em_analise', 'direcionado', 'aguardando_retorno']
+  // Já repassado/agendado aguardando técnico ou responsável: aparece na
+  // data do agendamento/próximo passo (ou hoje), nunca como atrasado só
+  // por estar aguardando terceiro. Concluído/cancelado não entra.
+  const STATUS_AGUARDANDO_TERCEIRO = ['direcionado', 'aguardando_agendamento', 'agendado', 'em_andamento', 'em_execucao', 'aguardando_peca_retorno']
+  const ROTULO_STATUS_CHAMADO: Record<string, string> = {
+    registrado: 'Registrado', direcionado: 'Direcionado',
+    aguardando_agendamento: 'Aguardando agendamento', agendado: 'Agendado',
+    em_andamento: 'Em andamento', em_execucao: 'Em execução',
+    aguardando_peca_retorno: 'Aguardando peça/retorno',
+    concluido: 'Concluído', cancelado: 'Cancelado',
+  }
+  const hojeAgenda = paraISO(new Date())
   for (const chamado of chamados) {
     if (!STATUS_ABERTO.includes(String(chamado.status))) continue
+    const statusAcomp = String(chamado.status_acompanhamento ?? '')
+    if (statusAcomp === 'concluido' || statusAcomp === 'cancelado') continue
+    const aguardandoTerceiro = STATUS_AGUARDANDO_TERCEIRO.includes(statusAcomp)
     const contrato = contratos.find((c) => Number(c.id) === Number(chamado.contrato_id))
     const imovel = contrato ? tituloImovel(contrato, imoveis) : ''
     const inquilino = contrato ? String(contrato.inquilino_nome ?? '') : ''
@@ -570,15 +585,19 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
     const prioridade = (['baixa', 'media', 'alta', 'urgente'].includes(String(chamado.prioridade))
       ? String(chamado.prioridade)
       : 'media') as PrioridadeEvento
+    const dataCompromisso = String(chamado.data_agendamento ?? chamado.data_proximo_passo ?? '').slice(0, 10)
+    const dataEvento = aguardandoTerceiro
+      ? (dataCompromisso && dataCompromisso > hojeAgenda ? dataCompromisso : hojeAgenda)
+      : (criado || inicio)
     eventos.push({
       id: `chamado-${Number(chamado.id)}`,
-      data: criado || inicio,
+      data: dataEvento,
       titulo: `${String(chamado.protocolo ?? 'Chamado')} — ${String(chamado.titulo ?? '')}`,
       categoria: 'chamado',
       prioridade,
       imovelTitulo: imovel || undefined,
       inquilinoNome: inquilino || undefined,
-      detalhes: `${responsavelTexto} • status: ${String(chamado.status)}`,
+      detalhes: `${responsavelTexto} • status: ${ROTULO_STATUS_CHAMADO[statusAcomp] ?? String(chamado.status)}`,
       passos: [
         'Leia a demanda e as fotos, se houver.',
         'Classifique de quem é a responsabilidade (arts. 22 e 23) — a administração só recebe, classifica e direciona; não orça, não gerencia obra e não contrata prestador.',
