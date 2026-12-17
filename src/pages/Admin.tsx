@@ -117,7 +117,7 @@ const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: s
       { aba: 'Imóveis', titulo: 'Imóveis', descricao: 'Carteira e disponibilidade', cor: 3, icone: 'M4 11l8-7 8 7M6 9v11h12V9M10 20v-6h4v6' },
       { aba: 'Chamados', titulo: 'Chamados', descricao: 'Manutenção e responsabilidades', cor: 4, icone: 'M12 3l10 18H2zM12 10v5M12 18h.01' },
       { aba: 'Demandas', titulo: 'Demandas', descricao: 'Pedidos e acompanhamentos', cor: 5, icone: 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11' },
-      { aba: 'Laudos de vistoria', titulo: 'Laudos de vistoria', descricao: 'Entrada, saída e contestação', cor: 6, icone: 'M6 3h12v18H6zM9 8l2 2 4-4M9 15h6M9 18h4' },
+      { aba: 'Laudos de vistoria', titulo: 'Laudos de vistoria', descricao: 'Entrada, saída e apontamentos pós-entrega', cor: 6, icone: 'M6 3h12v18H6zM9 8l2 2 4-4M9 15h6M9 18h4' },
     ],
   },
   {
@@ -262,8 +262,8 @@ const ROTULO_TIPO_GERAL: Record<string, string> = {
   termo: 'Termo',
   laudo_entrada: 'Laudo de entrada',
   laudo_saida: 'Laudo de saída',
-  contestacao: 'Contestação',
-  contestacao_laudo: 'Contestação do laudo',
+  contestacao: 'Apontamentos pós-entrega/manutenção',
+  contestacao_laudo: 'Apontamentos pós-entrega/manutenção',
   registro_administracao: 'Registro da administração',
   proprietario: 'Proprietário',
   proprietario_porto_assistencia: 'Proprietário / assistência Porto',
@@ -300,7 +300,7 @@ const ROTULO_STATUS: Record<string, string> = {
   ignorado: 'Ignorado',
   aguardando_assinatura: 'Aguardando assinatura',
   assinado: 'Assinado',
-  contestado: 'Contestado',
+  contestado: 'Com apontamentos',
   concluido: 'Concluído',
   nao_recebida: 'Não recebida',
   recebida: 'Recebida',
@@ -310,6 +310,7 @@ const ROTULO_STATUS: Record<string, string> = {
   registrado: 'Registrado',
   aguardando_agendamento: 'Aguardando agendamento',
   agendado: 'Agendado',
+  em_andamento: 'Em andamento',
   em_execucao: 'Em execução',
   aguardando_peca_retorno: 'Aguardando peça/retorno',
 }
@@ -547,11 +548,15 @@ const STATUS_ACOMPANHAMENTO = [
   { valor: 'direcionado', rotulo: 'Direcionado' },
   { valor: 'aguardando_agendamento', rotulo: 'Aguardando agendamento' },
   { valor: 'agendado', rotulo: 'Agendado' },
+  { valor: 'em_andamento', rotulo: 'Em andamento' },
   { valor: 'em_execucao', rotulo: 'Em execução' },
   { valor: 'aguardando_peca_retorno', rotulo: 'Aguardando peça/retorno' },
   { valor: 'concluido', rotulo: 'Concluído' },
   { valor: 'cancelado', rotulo: 'Cancelado' },
 ] as const
+// Chamado já repassado/agendado aguardando técnico ou responsável:
+// é "agendado/em andamento", nunca "atrasado" só por estar aguardando.
+const STATUS_AGUARDANDO_TERCEIRO = ['direcionado', 'aguardando_agendamento', 'agendado', 'em_andamento', 'em_execucao', 'aguardando_peca_retorno']
 const DESTINOS_ACOMPANHAMENTO = [
   { valor: '', rotulo: 'Ainda vou direcionar' },
   { valor: 'porto', rotulo: 'Porto' },
@@ -569,7 +574,7 @@ function statusAcompanhamentoDe(c: Row): string {
 }
 function statusLegadoDe(status: string): string {
   if (status === 'direcionado') return 'direcionado'
-  if (status === 'aguardando_agendamento' || status === 'agendado' || status === 'em_execucao' || status === 'aguardando_peca_retorno') return 'aguardando_retorno'
+  if (status === 'aguardando_agendamento' || status === 'agendado' || status === 'em_andamento' || status === 'em_execucao' || status === 'aguardando_peca_retorno') return 'aguardando_retorno'
   if (status === 'concluido') return 'resolvido'
   if (status === 'cancelado') return 'fechado'
   return 'aberto'
@@ -1784,7 +1789,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [respostaResponsavel, setRespostaResponsavel] = useState('')
   const respostaRef = useRef<HTMLTextAreaElement | null>(null)
   const [acompanhando, setAcompanhando] = useState<Row | null>(null)
-  const [acompForm, setAcompForm] = useState({ destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
+  const [acompForm, setAcompForm] = useState({ responsavel_lei: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
   const [atualizacaoTexto, setAtualizacaoTexto] = useState('')
   const [atualizacaoData, setAtualizacaoData] = useState('')
   const acompRef = useRef<HTMLDivElement | null>(null)
@@ -1803,6 +1808,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
     }
     setAcompForm({
+      responsavel_lei: String(c.responsavel_lei ?? ''),
       destino_acompanhamento: String(c.destino_acompanhamento ?? ''), data_direcionamento: String(c.data_direcionamento ?? '').slice(0, 10),
       protocolo_externo: String(c.protocolo_externo ?? ''), data_abertura_externa: String(c.data_abertura_externa ?? '').slice(0, 10),
       data_agendamento: local(c.data_agendamento), contato_responsavel: String(c.contato_responsavel ?? ''),
@@ -1815,7 +1821,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   async function registrarTimeline(chamadoId: number, mensagem: string, status: string, tipo: string, dataEvento = '') {
     const payload: Record<string, unknown> = { chamado_id: chamadoId, autor_id: perfil.id, autor_nome: perfil.nome, mensagem, tipo_evento: tipo, status_acompanhamento: status, data_evento: dataEvento ? new Date(dataEvento).toISOString() : new Date().toISOString() }
     let { error } = await supabase.from('chamado_mensagens').insert(payload)
-    if (error && /column|schema cache/i.test(error.message)) {
+    if (error && /column|schema cache|check constraint/i.test(error.message)) {
       ;({ error } = await supabase.from('chamado_mensagens').insert({ chamado_id: chamadoId, autor_id: perfil.id, autor_nome: perfil.nome, mensagem }))
     }
     return error
@@ -1826,7 +1832,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     const erroMsg = await registrarTimeline(Number(respondendo.id), respostaTexto.trim(), respostaStatus, 'resposta')
     if (erroMsg) return setErro(erroAmigavel(erroMsg, 'Não consegui registrar a resposta.'))
     let { error } = await supabase.from('chamados').update({ status: statusLegadoDe(respostaStatus), status_acompanhamento: respostaStatus, ...(respostaResponsavel ? { responsavel_lei: respostaResponsavel } : {}) }).eq('id', Number(respondendo.id))
-    if (error && /status_acompanhamento|column|schema cache/i.test(error.message)) {
+    if (error && /status_acompanhamento|column|schema cache|check constraint/i.test(error.message)) {
       ;({ error } = await supabase.from('chamados').update({ status: statusLegadoDe(respostaStatus), ...(respostaResponsavel ? { responsavel_lei: respostaResponsavel } : {}) }).eq('id', Number(respondendo.id)))
     }
     if (error) return setErro(erroAmigavel(error, 'Resposta salva, mas não consegui atualizar o chamado.'))
@@ -1836,6 +1842,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   async function salvarAcompanhamento(e: React.FormEvent) {
     e.preventDefault(); if (!acompanhando) return; limparMensagens()
     const payload: Record<string, unknown> = {
+      responsavel_lei: acompForm.responsavel_lei || null,
       destino_acompanhamento: acompForm.destino_acompanhamento || null,
       data_direcionamento: acompForm.data_direcionamento || null,
       protocolo_externo: acompForm.protocolo_externo.trim() || null,
@@ -1850,9 +1857,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       updated_at: new Date().toISOString(),
     }
     const { error } = await supabase.from('chamados').update(payload).eq('id', Number(acompanhando.id))
-    if (error) return setErro(/column|schema cache/i.test(error.message) ? 'Rode a migration 0019 no Supabase para salvar protocolo, agendamento e acompanhamento.' : erroAmigavel(error, 'Não consegui salvar o acompanhamento.'))
+    if (error) return setErro(/column|schema cache/i.test(error.message) ? 'Rode a migration 0019 no Supabase para salvar protocolo, agendamento e acompanhamento.' : /check constraint/i.test(error.message) ? 'Rode a migration 0020 no Supabase para aceitar o status “Em andamento”.' : erroAmigavel(error, 'Não consegui salvar o acompanhamento.'))
     const destino = DESTINOS_ACOMPANHAMENTO.find((d) => d.valor === acompForm.destino_acompanhamento)?.rotulo
     const partes = [`Status: ${ROTULO_STATUS[acompForm.status_acompanhamento] ?? acompForm.status_acompanhamento}`]
+    if (acompForm.responsavel_lei !== String(acompanhando.responsavel_lei ?? '')) partes.push(`Responsabilidade: ${acompForm.responsavel_lei === 'locador' ? 'locador' : acompForm.responsavel_lei === 'locatario' ? 'inquilino(a)' : 'a classificar'}`)
     if (destino && acompForm.destino_acompanhamento) partes.push(`Direcionado para ${destino}${acompForm.data_direcionamento ? ` em ${formatarData(acompForm.data_direcionamento)}` : ''}`)
     if (acompForm.protocolo_externo.trim()) partes.push(`Protocolo externo ${acompForm.protocolo_externo.trim()}${acompForm.data_abertura_externa ? `, aberto em ${formatarData(acompForm.data_abertura_externa)}` : ''}`)
     if (acompForm.data_agendamento) partes.push(`Serviço agendado para ${formatarDataHora(new Date(acompForm.data_agendamento).toISOString())}`)
@@ -2451,6 +2459,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [previewDados, setPreviewDados] = useState<DadosPortal | null>(null)
   const [previewCarregando, setPreviewCarregando] = useState(false)
   const [previewQr, setPreviewQr] = useState<Record<number, string>>({})
+  const previewRef = useRef<HTMLDivElement | null>(null)
+  // A prévia abre abaixo da tabela: no celular ela ficava fora da tela e
+  // parecia que o botão "Ver como inquilina" não tinha feito nada.
+  useEffect(() => {
+    if (previewContrato) previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [previewContrato])
 
   async function abrirPreview(c: Row) {
     limparMensagens()
@@ -2499,6 +2513,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [previewLocadorContrato, setPreviewLocadorContrato] = useState<Row | null>(null)
   const [previewLocadorDados, setPreviewLocadorDados] = useState<DadosPreviewLocador | null>(null)
   const [previewLocadorCarregando, setPreviewLocadorCarregando] = useState(false)
+  const previewLocadorRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (previewLocadorContrato) previewLocadorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [previewLocadorContrato])
 
   async function abrirPreviewLocador(c: Row) {
     limparMensagens()
@@ -3012,8 +3030,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       .filter((l) => ['recebida', 'em_analise'].includes(String(l.contestacao_status)) || (l.prazo_contestacao && String(l.prazo_contestacao) <= limitePendencias && String(l.contestacao_status) !== 'encerrada'))
       .map((l) => ({
         id: `laudo:${String(l.id)}`, data: String(l.prazo_contestacao ?? l.contestacao_recebida_em ?? hoje),
-        titulo: `Laudo de ${String(l.tipo)} nº ${String(l.numero ?? '—')} ${String(l.status) === 'contestado' ? 'contestado' : ''}`.trim(),
-        subtitulo: `Contestação: ${String(l.contestacao_status ?? '')} • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
+        titulo: `Laudo de ${String(l.tipo)} nº ${String(l.numero ?? '—')} ${String(l.status) === 'contestado' ? 'com apontamentos' : ''}`.trim(),
+        subtitulo: `Apontamentos pós-entrega: ${String(l.contestacao_status ?? '')} • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
         detalhe: [String(l.itens_contestados ?? ''), String(l.observacao ?? '')].filter(Boolean).join('\n'),
         prioridade: 'alta' as const, aba: 'Laudos de vistoria' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
@@ -3046,13 +3064,19 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     const imovel = imoveis.find((i) => Number(i.id) === Number(contrato?.imovel_id ?? c.imovel_id))
     return { id: imovel ? String(imovel.id) : 'sem-imovel', titulo: imovel ? String(imovel.titulo) : 'Sem imóvel vinculado' }
   }
-  const chamadoAtrasado = (c: Row) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))
-    && [c.data_proximo_passo, c.data_agendamento].some((d) => d && String(d).slice(0, 10) < hoje)
+  // Atrasado só é o chamado ainda na fila da administração (registrado)
+  // com data vencida. Agendado/em andamento aguardando terceiro nunca
+  // entra como atrasado nem como concluído.
+  const chamadoAtrasado = (c: Row) => {
+    const st = statusAcompanhamentoDe(c)
+    if (['concluido', 'cancelado', ...STATUS_AGUARDANDO_TERCEIRO].includes(st)) return false
+    return [c.data_proximo_passo, c.data_agendamento].some((d) => d && String(d).slice(0, 10) < hoje)
+  }
   const corDoChamado = (c: Row): 'manutencao' | 'aguardando' | 'atrasado' | 'concluido' => {
     const st = statusAcompanhamentoDe(c)
     if (['concluido', 'cancelado'].includes(st)) return 'concluido'
     if (chamadoAtrasado(c)) return 'atrasado'
-    if (['direcionado', 'aguardando_agendamento', 'agendado', 'aguardando_peca_retorno'].includes(st)) return 'aguardando'
+    if (STATUS_AGUARDANDO_TERCEIRO.includes(st)) return 'aguardando'
     return 'manutencao'
   }
   const pesoUrgenciaChamado = (c: Row) => ({ urgente: 0, alta: 1, media: 2, baixa: 3 } as Record<string, number>)[String(c.prioridade ?? 'media')] ?? 2
@@ -4102,7 +4126,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                     <li key={String(l.id)}>
                       <strong>Laudo de {String(l.tipo) === 'entrada' ? 'entrada' : 'saída'}{l.numero ? ` nº ${String(l.numero)}` : ''}</strong>
                       {' '}— vistoria {formatarData(l.data_vistoria)} — <StatusBadge valor={String(l.status)} rotulo={ROTULO_STATUS[String(l.status)] ?? String(l.status)} />
-                      {String(l.tipo) === 'entrada' && l.prazo_contestacao ? <span> • contestação até {formatarData(l.prazo_contestacao)}{l.contestacao_recebida_em ? `, recebida em ${formatarData(l.contestacao_recebida_em)}` : ''}</span> : null}
+                      {String(l.tipo) === 'entrada' && l.prazo_contestacao ? <span> • apontamentos até {formatarData(l.prazo_contestacao)}{l.contestacao_recebida_em ? `, recebidos em ${formatarData(l.contestacao_recebida_em)}` : ''}</span> : null}
                       {l.anexo_id ? <span> • PDF vinculado</span> : <span> • sem PDF vinculado ainda</span>}
                     </li>
                   ))}
@@ -4116,7 +4140,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 </ul>
               )}
               <h3>Contas e espaços</h3>
-              <p className="muted">{clienteDetalhe.documentos.length} conta(s) de controle • {clienteDetalhe.contas.length} conta(s) de consumo • {clienteDetalhe.chamados.length} chamado(s) de manutenção/contestação. Nada aqui gera cobrança ou envio sozinho.</p>
+              <p className="muted">{clienteDetalhe.documentos.length} conta(s) de controle • {clienteDetalhe.contas.length} conta(s) de consumo • {clienteDetalhe.chamados.length} chamado(s) de manutenção/apontamentos. Nada aqui gera cobrança ou envio sozinho.</p>
               {clienteDetalhe.documentos.length > 0 && (
                 <ul className="section-list">
                   {clienteDetalhe.documentos.map((d) => (
@@ -4232,7 +4256,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           {previewContrato && (
-            <div className="painel painel-preview">
+            <div className="painel painel-preview" ref={previewRef}>
               <h3>Pré-visualização do Portal — {String(previewContrato.inquilino_nome)}</h3>
               <p className="aviso">É assim que a inquilina vê o Portal. Somente leitura: aqui você NÃO paga, NÃO abre chamado e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewCarregando && <p className="carregando">Carregando a visão da inquilina…</p>}
@@ -4267,7 +4291,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
           )}
           {previewLocadorContrato && (
-            <div className="painel painel-preview">
+            <div className="painel painel-preview" ref={previewLocadorRef}>
               <h3>Pré-visualização da área do proprietário — {String(previewLocadorContrato.locador_nome)}</h3>
               <p className="aviso">É assim que o proprietário vê a área dele. Somente leitura: aqui você NÃO edita, NÃO cria e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewLocadorCarregando && <p className="carregando">Carregando a visão do proprietário…</p>}
@@ -4399,7 +4423,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <option value="termo">Termo</option>
                 <option value="laudo_entrada">Laudo de vistoria — entrada</option>
                 <option value="laudo_saida">Laudo de vistoria — saída</option>
-                <option value="contestacao">Contestação do laudo</option>
+                <option value="contestacao">Apontamentos pós-entrega/manutenção</option>
                 <option value="comprovante_caucao">Comprovante de caução</option>
                 <option value="outro">Outro</option>
               </select>
@@ -4538,7 +4562,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <button className="btn-add" onClick={() => abrirNovoLaudo('entrada')}>+ Novo laudo de entrada</button>
             <button className="btn-add btn-add-sec" onClick={() => abrirNovoLaudo('saida')}>+ Novo laudo de saída</button>
           </div></div>
-          <p className="muted">Entrada e saída em campinhos separados, por contrato de locação. Tudo editável: data, assinatura, prazo e contestação da entrada, itens contestados e o PDF de cada laudo. A saída fica vazia/futura até a entrega do imóvel. Salvar aqui não envia nada para a inquilina.</p>
+          <p className="muted">Entrada e saída em campinhos separados, por contrato de locação. Tudo editável: data, assinatura, prazo e apontamentos pós-entrega da entrada, itens apontados e o PDF de cada laudo. A saída fica vazia/futura até a entrega do imóvel. Salvar aqui não envia nada para a inquilina.</p>
           {!laudosProntos && (
             <p className="erro-box">A tabela de laudos ainda não foi criada no banco — rode a migration 0015 no Supabase (SQL Editor). Os campinhos abaixo já mostram o formato; o salvamento libera após a migration.</p>
           )}
@@ -4561,7 +4585,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                       <div key={tipo} id={`laudo-${tipo}`} className="painel laudo-card">
                         <h3>{tipo === 'entrada' ? 'Laudo de entrada' : 'Laudo de saída'}</h3>
                         <p className="muted">{tipo === 'entrada'
-                          ? 'Vistoria de entrada assinada, prazo de contestação e itens contestados.'
+                          ? 'Vistoria de entrada assinada, prazo dos apontamentos pós-entrega e itens apontados.'
                           : 'Campo futuro: preencher e anexar o PDF na saída, comparando com a entrada.'}</p>
                         <div className="form-grid laudo-form">
                           <label>Número do laudo <input placeholder={tipo === 'entrada' ? 'Ex.: 18' : 'Na saída'} value={form.numero} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'numero', e.target.value)} /></label>
@@ -4570,7 +4594,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                               <option value="pendente">Pendente</option>
                               <option value="aguardando_assinatura">Aguardando assinatura</option>
                               <option value="assinado">Assinado</option>
-                              <option value="contestado">Assinado e contestado</option>
+                              <option value="contestado">Assinado, com apontamentos</option>
                               <option value="concluido">Concluído</option>
                             </select>
                           </label>
@@ -4578,9 +4602,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                           <label>Data da assinatura <input type="date" value={form.data_assinatura} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'data_assinatura', e.target.value)} /></label>
                           {tipo === 'entrada' && (
                             <>
-                              <label>Prazo de contestação <input type="date" value={form.prazo_contestacao} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'prazo_contestacao', e.target.value)} /></label>
-                              <label>Contestação recebida em <input type="date" value={form.contestacao_recebida_em} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'contestacao_recebida_em', e.target.value)} /></label>
-                              <label>Status da contestação
+                              <label>Prazo dos apontamentos pós-entrega <input type="date" value={form.prazo_contestacao} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'prazo_contestacao', e.target.value)} /></label>
+                              <label>Apontamentos recebidos em <input type="date" value={form.contestacao_recebida_em} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'contestacao_recebida_em', e.target.value)} /></label>
+                              <label>Status dos apontamentos
                                 <select value={form.contestacao_status} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'contestacao_status', e.target.value)}>
                                   <option value="nao_recebida">Não recebida</option>
                                   <option value="recebida">Recebida</option>
@@ -4589,7 +4613,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                                   <option value="encerrada">Encerrada</option>
                                 </select>
                               </label>
-                              <label>Itens contestados <textarea rows={5} value={form.itens_contestados} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'itens_contestados', e.target.value)} placeholder="Um item por linha, com a classificação…" /></label>
+                              <label>Itens apontados <textarea rows={5} value={form.itens_contestados} onChange={(e) => mudarFormLaudo(contratoId, tipo, 'itens_contestados', e.target.value)} placeholder="Um item por linha, com a classificação…" /></label>
+                              <p className="muted">Classifique cada item: divergiu do laudo dentro do prazo = apontamento + manutenção; já constava no laudo = só registro/verificação de origem; registro/esclarecimento não é defeito; retirada a combinar não é defeito.</p>
                             </>
                           )}
                           <label>PDF já guardado nos Anexos
@@ -4853,37 +4878,45 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                         {c.descricao ? <p className="chamado-descricao">{String(c.descricao)}</p> : null}
                         {c.observacao_acompanhamento ? <p className="chamado-descricao"><strong>Observação:</strong> {String(c.observacao_acompanhamento)}</p> : null}
                         <div className="acao-linha chamado-acoes">
-                          <button type="button" className="btn-sm" onClick={() => abrirAcompanhamento(c)}>Direcionar / acompanhar</button>
+                          <button type="button" className="btn-sm" onClick={() => abrirAcompanhamento(c)}>Editar / anotar / classificar</button>
                           <button type="button" className="btn-sm" onClick={() => abrirResponder(c)}>Responder</button>
                           {statusAcomp !== 'concluido' && statusAcomp !== 'cancelado' && <button type="button" className="btn-sm btn-danger" onClick={() => void fecharChamado(c)}>Concluir</button>}
                         </div>
 
                         {acompanhando && Number(acompanhando.id) === id && (
                           <div ref={acompRef} className="painel chamado-form-painel">
-                            <h3>Direcionar e acompanhar</h3>
+                            <h3>Editar chamado — anotação, classificação e status</h3>
+                            <p className="muted">Você escreve, classifica e muda o status aqui. Salvar registra na linha do tempo e não envia nada para ninguém.</p>
                             <form onSubmit={salvarAcompanhamento} className="form-premium chamado-form">
-                              <label>Direcionar para
-                                <select value={acompForm.destino_acompanhamento} onChange={(e) => setAcompForm({ ...acompForm, destino_acompanhamento: e.target.value })}>
-                                  {DESTINOS_ACOMPANHAMENTO.map((d) => <option key={d.valor} value={d.valor}>{d.rotulo}</option>)}
-                                </select>
-                              </label>
-                              <label>Data do direcionamento <input type="date" value={acompForm.data_direcionamento} onChange={(e) => setAcompForm({ ...acompForm, data_direcionamento: e.target.value })} /></label>
-                              <label>Número do protocolo externo <input value={acompForm.protocolo_externo} onChange={(e) => setAcompForm({ ...acompForm, protocolo_externo: e.target.value })} placeholder="Ex.: protocolo da Porto" /></label>
-                              <label>Data de abertura do chamado externo <input type="date" value={acompForm.data_abertura_externa} onChange={(e) => setAcompForm({ ...acompForm, data_abertura_externa: e.target.value })} /></label>
-                              <label>Data e hora do agendamento <input type="datetime-local" value={acompForm.data_agendamento} onChange={(e) => setAcompForm({ ...acompForm, data_agendamento: e.target.value })} /></label>
-                              <label>Responsável / contato <input value={acompForm.contato_responsavel} onChange={(e) => setAcompForm({ ...acompForm, contato_responsavel: e.target.value })} placeholder="Nome, empresa ou telefone" /></label>
-                              <label>Status de acompanhamento
+                              <label>Status do chamado
                                 <select value={acompForm.status_acompanhamento} onChange={(e) => setAcompForm({ ...acompForm, status_acompanhamento: e.target.value })}>
                                   {STATUS_ACOMPANHAMENTO.map((st) => <option key={st.valor} value={st.valor}>{st.rotulo}</option>)}
                                 </select>
                               </label>
-                              <label>Próximo passo <input value={acompForm.proximo_passo} onChange={(e) => setAcompForm({ ...acompForm, proximo_passo: e.target.value })} placeholder="Ex.: confirmar visita com a inquilina" /></label>
+                              <label>Responsabilidade (locador / inquilino)
+                                <select value={acompForm.responsavel_lei} onChange={(e) => setAcompForm({ ...acompForm, responsavel_lei: e.target.value })}>
+                                  <option value="">A classificar</option>
+                                  <option value="locador">Do locador</option>
+                                  <option value="locatario">Do inquilino(a)</option>
+                                </select>
+                              </label>
+                              <label>Direcionar para (quem acompanha/executa)
+                                <select value={acompForm.destino_acompanhamento} onChange={(e) => setAcompForm({ ...acompForm, destino_acompanhamento: e.target.value })}>
+                                  {DESTINOS_ACOMPANHAMENTO.map((d) => <option key={d.valor} value={d.valor}>{d.rotulo}</option>)}
+                                </select>
+                              </label>
+                              <label>Próximo passo <input value={acompForm.proximo_passo} onChange={(e) => setAcompForm({ ...acompForm, proximo_passo: e.target.value })} placeholder="Ex.: aguardar a inquilina escolher o período" /></label>
+                              <label className="chamado-campo-longo">Anotação livre (entra na linha do tempo) <textarea rows={3} value={atualizacaoTexto} onChange={(e) => setAtualizacaoTexto(e.target.value)} placeholder="Escreva o que aconteceu ou o que ficou combinado…" /></label>
+                              <label className="chamado-campo-longo">Observação fixa do chamado <textarea rows={3} value={acompForm.observacao_acompanhamento} onChange={(e) => setAcompForm({ ...acompForm, observacao_acompanhamento: e.target.value })} placeholder="Fica visível no cartão do chamado" /></label>
+                              <label>Data do direcionamento <input type="date" value={acompForm.data_direcionamento} onChange={(e) => setAcompForm({ ...acompForm, data_direcionamento: e.target.value })} /></label>
                               <label>Data do próximo passo <input type="date" value={acompForm.data_proximo_passo} onChange={(e) => setAcompForm({ ...acompForm, data_proximo_passo: e.target.value })} /></label>
-                              <label>Observação <textarea rows={3} value={acompForm.observacao_acompanhamento} onChange={(e) => setAcompForm({ ...acompForm, observacao_acompanhamento: e.target.value })} /></label>
-                              <label>Atualização para a linha do tempo <textarea rows={3} value={atualizacaoTexto} onChange={(e) => setAtualizacaoTexto(e.target.value)} placeholder="O que aconteceu agora…" /></label>
-                              <label>Data/hora da atualização <input type="datetime-local" value={atualizacaoData} onChange={(e) => setAtualizacaoData(e.target.value)} /></label>
+                              <label>Número do protocolo externo <input value={acompForm.protocolo_externo} onChange={(e) => setAcompForm({ ...acompForm, protocolo_externo: e.target.value })} placeholder="Ex.: protocolo da Porto" /></label>
+                              <label>Data de abertura do chamado externo <input type="date" value={acompForm.data_abertura_externa} onChange={(e) => setAcompForm({ ...acompForm, data_abertura_externa: e.target.value })} /></label>
+                              <label>Data e hora do agendamento <input type="datetime-local" value={acompForm.data_agendamento} onChange={(e) => setAcompForm({ ...acompForm, data_agendamento: e.target.value })} /></label>
+                              <label>Responsável / contato <input value={acompForm.contato_responsavel} onChange={(e) => setAcompForm({ ...acompForm, contato_responsavel: e.target.value })} placeholder="Nome, empresa ou telefone" /></label>
+                              <label>Data/hora da anotação (opcional) <input type="datetime-local" value={atualizacaoData} onChange={(e) => setAtualizacaoData(e.target.value)} /></label>
                               <div className="acao-linha">
-                                <button type="submit">Salvar acompanhamento</button>
+                                <button type="submit">Salvar no chamado</button>
                                 <button type="button" onClick={() => setAcompanhando(null)}>Cancelar</button>
                               </div>
                             </form>
