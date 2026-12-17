@@ -17,7 +17,7 @@ export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
   termo: 'Termo',
   laudo_entrada: 'Laudo de vistoria — entrada',
   laudo_saida: 'Laudo de vistoria — saída',
-  contestacao: 'Contestação do laudo',
+  contestacao: 'Apontamentos pós-entrega/manutenção',
   comprovante_caucao: 'Comprovante de caução',
   outro: 'Outro',
 }
