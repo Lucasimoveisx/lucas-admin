@@ -11,6 +11,7 @@ import { useConfirmacao } from '../components/confirmacao'
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/auditoria'
+import { listarAnexos, enviarAnexo, baixarAnexo, urlVisualizarAnexo, excluirAnexo, erroAnexoAmigavel, ROTULO_TIPO_ANEXO, type AnexoContrato, type TipoAnexo } from '../lib/anexos'
 import { formatarReais, formatarData } from '../lib/formatar'
 import { rotuloTipoContrato, tipoContrato } from '../lib/imoveis'
 import {
@@ -76,6 +77,8 @@ export default function Seguros() {
 
   // Lista: filtro por contrato.
   const [filtroContratoId, setFiltroContratoId] = useState('')
+  const [docsSeguro, setDocsSeguro] = useState<AnexoContrato[]>([])
+  const [docSeguroSalvando, setDocSeguroSalvando] = useState(false)
 
   function limparMensagens() { setMsg(''); setErro('') }
 
@@ -94,6 +97,56 @@ export default function Seguros() {
       setProntos(false)
       setErro(erroSeguroAmigavel(err))
     }
+    try {
+      const todos = await listarAnexos()
+      setDocsSeguro(todos.filter((a) => a.tipo_documento === 'boleto_seguro' || a.tipo_documento === 'comprovante_seguro' || a.tipo_documento === 'apolice'))
+    } catch { setDocsSeguro([]) }
+  }
+
+  async function subirDocSeguro(seguro: Seguro, tipo: TipoAnexo, arquivo: File | null) {
+    if (!arquivo) return
+    limparMensagens()
+    setDocSeguroSalvando(true)
+    try {
+      const contrato = contratos.find((c) => Number(c.id) === Number(seguro.contrato_id))
+      const inquilino = contrato ? String(contrato.inquilino_nome) : (estadoPagamentoSeguro(seguro).segurada ?? 'Seguro')
+      const anexo = await enviarAnexo({
+        arquivo, tipo, inquilino_nome: inquilino, contrato_id: seguro.contrato_id,
+        titulo: `${ROTULO_TIPO_ANEXO[tipo]} — apólice ${seguro.numero_apolice}`,
+      })
+      await registrarAuditoria('criar', 'anexos_contrato', anexo.id, anexo.titulo ?? anexo.nome_arquivo)
+      setMsg(`${ROTULO_TIPO_ANEXO[tipo]} guardado na pasta completa do imóvel.`)
+      await carregar()
+    } catch (err) { setErro(erroAnexoAmigavel(err)) } finally { setDocSeguroSalvando(false) }
+  }
+
+  async function visualizarDocSeguro(a: AnexoContrato) {
+    const janela = window.open('', '_blank')
+    try {
+      const url = await urlVisualizarAnexo(a)
+      if (janela) janela.location.href = url
+      else window.open(url, '_blank')
+    } catch (err) { janela?.close(); setErro(erroAnexoAmigavel(err)) }
+  }
+
+  async function baixarDocSeguro(a: AnexoContrato) {
+    try {
+      const blob = await baixarAnexo(a)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url; link.download = a.nome_arquivo; link.click()
+      URL.revokeObjectURL(url)
+    } catch (err) { setErro(erroAnexoAmigavel(err)) }
+  }
+
+  async function excluirDocSeguro(a: AnexoContrato) {
+    if (!await confirmarAcao(`Excluir ${a.titulo || a.nome_arquivo} da pasta?`)) return
+    try {
+      await excluirAnexo(a)
+      await registrarAuditoria('excluir', 'anexos_contrato', a.id, a.nome_arquivo)
+      setMsg('Documento excluído da pasta.')
+      await carregar()
+    } catch (err) { setErro(erroAnexoAmigavel(err)) }
   }
 
   useEffect(() => {
@@ -379,6 +432,27 @@ export default function Seguros() {
                   )}
                   <button type="button" onClick={() => editarClick(s)}>Editar / atualizar boleto</button>
                   <button type="button" className="btn-danger" onClick={() => void excluirClick(s)}>Excluir</button>
+                </div>
+                <div className="pasta-categoria">
+                  <h4>Boleto e comprovante do seguro</h4>
+                  {docsSeguro.filter((a) => Number(a.contrato_id) === Number(s.contrato_id) && a.tipo_documento !== 'apolice').length === 0 ? (
+                    <p className="muted">Nenhum boleto/comprovante guardado ainda — anexe abaixo; fica também na pasta completa do imóvel.</p>
+                  ) : docsSeguro.filter((a) => Number(a.contrato_id) === Number(s.contrato_id) && a.tipo_documento !== 'apolice').map((a) => (
+                    <div key={a.id} className="acao-linha">
+                      <span>{a.titulo || ROTULO_TIPO_ANEXO[a.tipo_documento]} — {a.nome_arquivo}</span>
+                      <button type="button" className="btn-sm btn-gold" onClick={() => void visualizarDocSeguro(a)}>Visualizar</button>
+                      <button type="button" className="btn-sm" onClick={() => void baixarDocSeguro(a)}>Baixar</button>
+                      <button type="button" className="btn-sm btn-danger" onClick={() => void excluirDocSeguro(a)}>Excluir</button>
+                    </div>
+                  ))}
+                  <div className="acao-linha">
+                    <label className="btn-sm">Anexar boleto (PDF)
+                      <input type="file" accept="application/pdf,.pdf" disabled={docSeguroSalvando} onChange={(e) => void subirDocSeguro(s, 'boleto_seguro', e.target.files?.[0] ?? null)} />
+                    </label>
+                    <label className="btn-sm">Anexar comprovante (PDF/JPG/PNG)
+                      <input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" disabled={docSeguroSalvando} onChange={(e) => void subirDocSeguro(s, 'comprovante_seguro', e.target.files?.[0] ?? null)} />
+                    </label>
+                  </div>
                 </div>
               </article>
             )

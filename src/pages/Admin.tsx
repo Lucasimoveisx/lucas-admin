@@ -48,6 +48,10 @@ import {
   baixarAnexo,
   excluirAnexo,
   vincularAnexoContrato,
+  urlVisualizarAnexo,
+  atualizarAnexo,
+  categoriaDoAnexo,
+  CATEGORIAS_PASTA,
   erroAnexoAmigavel,
   ROTULO_TIPO_ANEXO,
   type AnexoContrato,
@@ -154,7 +158,7 @@ const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: s
   {
     titulo: 'Sistema',
     itens: [
-      { aba: 'Anexos', titulo: 'Anexos', descricao: 'Contratos e termos em PDF', cor: 6, icone: 'M20 12l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L12 4.4a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.8 1.8 0 0 1-2.6-2.6l7.4-7.4' },
+      { aba: 'Anexos', titulo: 'Anexos', descricao: 'Pasta completa do imóvel em PDF', cor: 6, icone: 'M20 12l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L12 4.4a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.8 1.8 0 0 1-2.6-2.6l7.4-7.4' },
       { aba: 'Notificações', titulo: 'Notificações', descricao: 'Avisos de novos chamados', cor: 4, icone: 'M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7M10 20a2.2 2.2 0 0 0 4 0' },
       { aba: 'Lembretes', titulo: 'Lembretes', descricao: 'E-mails e mensagens de cobrança', cor: 1, icone: 'M4 6h16v12H4zM4 7l8 6 8-6' },
       { aba: 'Consumo', titulo: 'Consumo', descricao: 'Água, luz, gás e rateios', cor: 3, icone: 'M13 2L4 14h6l-1 8 9-12h-6z' },
@@ -2436,6 +2440,65 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     }
   }
 
+  // --- Pasta completa do imóvel: visualizar/editar/subir documento ---
+  const [docForm, setDocForm] = useState({ titulo: '', tipo: 'outro' as TipoAnexo, contrato_id: '', observacao: '' })
+  const [docArquivo, setDocArquivo] = useState<File | null>(null)
+  const [docEditando, setDocEditando] = useState<AnexoContrato | null>(null)
+  const [docSalvando, setDocSalvando] = useState(false)
+
+  async function visualizarAnexoClick(anexo: AnexoContrato) {
+    const janela = window.open('', '_blank')
+    limparMensagens()
+    try {
+      const url = await urlVisualizarAnexo(anexo)
+      if (janela) janela.location.href = url
+      else window.open(url, '_blank')
+    } catch (err) {
+      janela?.close()
+      setErro(erroAnexoAmigavel(err))
+    }
+  }
+
+  async function salvarDocumentoPasta(e: React.FormEvent) {
+    e.preventDefault()
+    limparMensagens()
+    const contrato = contratos.find((c) => String(c.id) === docForm.contrato_id)
+    const inquilino = contrato ? String(contrato.inquilino_nome) : anexoInquilino.trim()
+    if (!docEditando && !docArquivo) return setErro('Escolha o arquivo do documento (PDF, JPG ou PNG).')
+    if (!inquilino) return setErro('Vincule a um contrato ou informe a inquilina da pasta.')
+    setDocSalvando(true)
+    try {
+      if (docEditando) {
+        await atualizarAnexo(docEditando.id, {
+          titulo: docForm.titulo.trim() || null,
+          tipo_documento: docForm.tipo,
+          observacao: docForm.observacao.trim() || null,
+          contrato_id: docForm.contrato_id ? Number(docForm.contrato_id) : null,
+        })
+        await registrarAuditoria('editar', 'anexos_contrato', docEditando.id, docForm.titulo || docEditando.nome_arquivo)
+        setMsg('Documento atualizado na pasta.')
+      } else if (docArquivo) {
+        const anexo = await enviarAnexo({
+          arquivo: docArquivo, tipo: docForm.tipo, inquilino_nome: inquilino,
+          contrato_id: docForm.contrato_id ? Number(docForm.contrato_id) : null,
+          titulo: docForm.titulo, observacao: docForm.observacao,
+        })
+        await registrarAuditoria('criar', 'anexos_contrato', anexo.id, `${anexo.titulo || anexo.nome_arquivo} — ${ROTULO_TIPO_ANEXO[anexo.tipo_documento]}`)
+        setMsg('Documento guardado na pasta completa do imóvel. Nada foi enviado a ninguém.')
+      }
+      setDocForm({ titulo: '', tipo: 'outro', contrato_id: '', observacao: '' })
+      setDocArquivo(null); setDocEditando(null)
+      carregarAnexos()
+    } catch (err) { setErro(erroAnexoAmigavel(err)) } finally { setDocSalvando(false) }
+  }
+
+  function editarDocumentoPasta(a: AnexoContrato) {
+    setDocEditando(a)
+    setDocForm({ titulo: a.titulo ?? '', tipo: a.tipo_documento, contrato_id: a.contrato_id ? String(a.contrato_id) : '', observacao: a.observacao ?? '' })
+    setDocArquivo(null)
+    irParaFormulario('form-pasta-documento')
+  }
+
   // --- Pré-visualização do Portal (ver como a inquilina vê) ---
   const [previewContrato, setPreviewContrato] = useState<Row | null>(null)
   const [previewDados, setPreviewDados] = useState<DadosPortal | null>(null)
@@ -4452,14 +4515,93 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
 
       {aba === 'Anexos' && (
         <section>
-          <div className="page-head"><h2 className="page-title">Anexos de contrato</h2><div className="add-actions">
+          <div className="page-head"><h2 className="page-title">Pasta completa do imóvel</h2><div className="add-actions">
             <button className="btn-add" onClick={() => abrirNovoDocumento()}>+ Novo documento</button>
             <button className="btn-add btn-add-sec" onClick={() => abrirNovoLaudo('entrada')}>+ Novo laudo</button>
           </div></div>
-          <p className="muted">Pasta da inquilina: só você (administração) vê estes arquivos. Nem o proprietário, nem a inquilina, nem o Portal veem os anexos. O PDF é lido neste aparelho — nada vai para serviços externos.</p>
+          <p className="muted">Todos os documentos do imóvel num lugar só — contratos, vistoria, seguro, boletos, comprovantes e manuais. Clique em Visualizar para abrir ou Baixar para guardar no aparelho. Só você e a Alice (administração) veem: proprietário, inquilina e Portal não veem documento nenhum.</p>
           {!anexosProntos && (
             <p className="erro-box">A pasta de anexos ainda não foi criada no banco — rode a migration 0005 no Supabase (SQL Editor). Enquanto isso, a leitura do PDF abaixo continua funcionando, mas o arquivo não será guardado.</p>
           )}
+
+          <h3 id="form-pasta-documento">{docEditando ? 'Editar documento da pasta' : 'Adicionar documento à pasta'}</h3>
+          <form onSubmit={(e) => void salvarDocumentoPasta(e)} className="form-grid form-premium">
+            <label>Título do documento
+              <input placeholder="Ex.: Comprovante do seguro — pago em 16/12/2026" value={docForm.titulo} onChange={(e) => setDocForm({ ...docForm, titulo: e.target.value })} />
+            </label>
+            <label>Tipo / categoria
+              <select value={docForm.tipo} onChange={(e) => setDocForm({ ...docForm, tipo: e.target.value as TipoAnexo })}>
+                {(Object.keys(ROTULO_TIPO_ANEXO) as TipoAnexo[]).map((t) => <option key={t} value={t}>{ROTULO_TIPO_ANEXO[t]}</option>)}
+              </select>
+            </label>
+            <label>Imóvel / contrato
+              <select value={docForm.contrato_id} onChange={(e) => setDocForm({ ...docForm, contrato_id: e.target.value })}>
+                <option value="">Sem vínculo (pasta da inquilina abaixo)</option>
+                {[...contratos].sort((a, b) => (ehLocacao(a) ? 0 : 1) - (ehLocacao(b) ? 0 : 1)).map((c) => {
+                  const im = imoveis.find((i) => Number(i.id) === Number(c.imovel_id))
+                  return <option key={c.id as number} value={String(c.id)}>{im ? String(im.titulo) : `Contrato ${String(c.id)}`} — {rotuloTipoContrato(tipoContrato(c))} — {String(c.inquilino_nome)}</option>
+                })}
+              </select>
+            </label>
+            {!docEditando && (
+              <label>Arquivo (PDF, JPG ou PNG)
+                <input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(e) => setDocArquivo(e.target.files?.[0] ?? null)} />
+              </label>
+            )}
+            <label>Observação
+              <input placeholder="Ex.: pago em 16/12/2026 via Mercado Pago" value={docForm.observacao} onChange={(e) => setDocForm({ ...docForm, observacao: e.target.value })} />
+            </label>
+            <div className="acao-linha">
+              <button type="submit" className="btn-gold" disabled={docSalvando}>{docSalvando ? 'Salvando…' : docEditando ? 'Salvar alterações' : 'Guardar na pasta'}</button>
+              {docEditando && <button type="button" onClick={() => { setDocEditando(null); setDocForm({ titulo: '', tipo: 'outro', contrato_id: '', observacao: '' }) }}>Cancelar edição</button>}
+            </div>
+          </form>
+
+          <h3>Documentos guardados</h3>
+          {anexos.length === 0 ? (
+            <p className="muted">Nenhum documento guardado ainda. Adicione o primeiro acima.</p>
+          ) : (
+            [...new Set(anexos.map((a) => {
+              const ct = contratos.find((c) => Number(c.id) === Number(a.contrato_id))
+              const im = ct ? imoveis.find((i) => Number(i.id) === Number(ct.imovel_id)) : null
+              return im ? String(im.titulo) : a.inquilino_nome
+            }))].map((grupo) => (
+              <div key={grupo} className="pasta-imovel">
+                <h3>{grupo}</h3>
+                {CATEGORIAS_PASTA.map((categoria) => {
+                  const docs = anexos.filter((a) => {
+                    const ct = contratos.find((c) => Number(c.id) === Number(a.contrato_id))
+                    const im = ct ? imoveis.find((i) => Number(i.id) === Number(ct.imovel_id)) : null
+                    return (im ? String(im.titulo) : a.inquilino_nome) === grupo && categoriaDoAnexo(a.tipo_documento) === categoria
+                  })
+                  if (!docs.length) return null
+                  return (
+                    <div key={categoria} className="pasta-categoria">
+                      <h4>{categoria} <span className="muted">({docs.length})</span></h4>
+                      <div className="pasta-grid">
+                        {docs.map((a) => (
+                          <article key={a.id} className="doc-card">
+                            <strong>{a.titulo || ROTULO_TIPO_ANEXO[a.tipo_documento]}</strong>
+                            <span className="muted">{ROTULO_TIPO_ANEXO[a.tipo_documento]} • {a.nome_arquivo}</span>
+                            <span className="muted">{formatarCelula('tamanho_bytes', a.tamanho_bytes)} • guardado em {formatarDataHora(a.created_at)}</span>
+                            {a.observacao && <span className="muted">{a.observacao}</span>}
+                            <div className="acao-linha">
+                              <button className="btn-sm btn-gold" onClick={() => void visualizarAnexoClick(a)}>Visualizar</button>
+                              <button className="btn-sm" onClick={() => void baixarAnexoClick(a)}>Baixar</button>
+                              <button className="btn-sm" onClick={() => editarDocumentoPasta(a)}>Editar</button>
+                              {a.nome_arquivo.toLowerCase().endsWith('.pdf') && <button className="btn-sm" onClick={() => void lerAnexoSalvo(a)}>Ler e preencher</button>}
+                              <button className="btn-sm btn-danger" onClick={() => void excluirAnexoClick(a)}>Excluir</button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ))
+          )}
+
           <h3 id="form-anexo">Cadastrar negócio em lote</h3>
           <p className="muted">Selecione de uma vez locação, administração, intermediação e termo — ou marque os anexos já guardados abaixo. O sistema mescla, mostra divergências e só salva quando você confirmar. Lembretes nascem desligados; nenhum convite, cobrança ou notificação é enviado.</p>
           <form onSubmit={(e) => void enviarELerAnexo(e)} className="form-grid form-premium">
@@ -4567,38 +4709,6 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               </div>
               <p className="muted">O lote cria ou reutiliza um único imóvel, cria os contratos detectados sem duplicar os já existentes e vincula cada PDF ao contrato certo. Termo/outro fica como anexo da locação. Nada é enviado para a inquilina.</p>
             </div>
-          )}
-          <h3>Pastas das inquilinas</h3>
-          {anexos.length === 0 ? (
-            <p className="muted">Nenhum anexo guardado ainda. Leia um PDF acima para guardar o primeiro.</p>
-          ) : (
-            [...new Set(anexos.map((a) => a.inquilino_nome))].map((nome) => (
-              <div key={nome}>
-                <h3>{nome}</h3>
-                <div className="table-wrap">
-                  <table>
-                    <thead><tr><th>Documento</th><th>Arquivo</th><th>Tamanho</th><th>Guardado em</th><th>Ações</th></tr></thead>
-                    <tbody>
-                      {anexos.filter((a) => a.inquilino_nome === nome).map((a) => (
-                        <tr key={a.id}>
-                          <td>{ROTULO_TIPO_ANEXO[a.tipo_documento]}</td>
-                          <td>{a.nome_arquivo}</td>
-                          <td>{formatarCelula('tamanho_bytes', a.tamanho_bytes)}</td>
-                          <td>{formatarDataHora(a.created_at)}</td>
-                          <td>
-                            <div className="acao-linha">
-                              <button className="btn-sm" onClick={() => void baixarAnexoClick(a)}>Baixar</button>
-                              <button className="btn-sm" onClick={() => void lerAnexoSalvo(a)}>Ler e preencher</button>
-                              <button className="btn-sm btn-danger" onClick={() => void excluirAnexoClick(a)}>Excluir</button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ))
           )}
         </section>
       )}
