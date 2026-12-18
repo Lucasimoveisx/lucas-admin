@@ -1151,3 +1151,43 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .dash-filtro-resumo { margin-left: 0; }
   .dash-grupo-head { min-height: 48px; }
 }
+
+/* Reorganização 17/12/2026: uma fonte por assunto, sem repetir a mesma
+   lista em várias telas. Seguro e chamados agrupados por responsável. */
+.seguros-resumo { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
+.seguros-resumo span { padding:8px 11px; border:1px solid var(--border); border-radius:999px; background:var(--surface-muted); color:var(--text-muted); font-size:12.5px; font-weight:650; }
+.seguros-resumo span.alerta { border-color:rgba(220,38,38,.45); background:rgba(220,38,38,.08); color:var(--text); }
+.seguros-lista { display:grid; gap:12px; margin:12px 0 20px; }
+.seguro-card { border:1px solid var(--border); border-left:4px solid var(--cyan); border-radius:16px; background:var(--surface-muted); padding:15px; min-width:0; }
+.seguro-card.pagamento-nao_pago { border-left-color:#dc2626; }
+.seguro-card.pagamento-pago { border-left-color:#19b98a; }
+.seguro-card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.seguro-card-head h4 { margin:0 0 3px; font-size:15px; line-height:1.3; overflow-wrap:anywhere; }
+.seguro-card-head p { margin:0; color:var(--text-muted); font-size:12.5px; }
+.seguro-status { flex:none; padding:5px 9px; border-radius:999px; font-size:11.5px; font-weight:800; background:var(--surface); border:1px solid var(--border); }
+.seguro-status.nao_pago { color:#b91c1c; border-color:rgba(220,38,38,.45); background:rgba(220,38,38,.08); }
+.seguro-status.pago { color:#047857; border-color:rgba(25,185,138,.45); background:rgba(25,185,138,.1); }
+.seguro-status.a_confirmar { color:#92400e; border-color:rgba(234,179,8,.5); background:rgba(234,179,8,.12); }
+.seguro-dados { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; margin:14px 0 0; }
+.seguro-dados dt { color:var(--text-muted); font-size:11px; font-weight:750; letter-spacing:.05em; text-transform:uppercase; }
+.seguro-dados dd { margin:2px 0 0; font-size:13.5px; font-weight:650; overflow-wrap:anywhere; }
+.seguro-observacao { margin:12px 0 0; padding:10px 12px; border-radius:12px; background:var(--surface); border:1px solid var(--border); font-size:13px; }
+.seguro-acoes { margin-top:14px; }
+.seguro-alerta-dashboard { display:grid; gap:10px; margin-bottom:12px; }
+.seguro-alerta-dashboard > div { display:grid; gap:5px; padding:13px 14px; border:1px solid rgba(220,38,38,.4); border-left:4px solid #dc2626; border-radius:14px; background:rgba(220,38,38,.07); }
+.seguro-alerta-dashboard strong { font-size:13.5px; }
+.seguro-alerta-dashboard span { font-size:13px; overflow-wrap:anywhere; }
+.imovel-seguros { margin:16px 0; }
+.imovel-seguros .seguro-card { margin-top:10px; }
+.chamados-grupos { display:grid; gap:18px; }
+.chamados-grupo > h3 { display:flex; align-items:center; gap:8px; margin-bottom:9px; font-size:14px; }
+.chamados-grupo > h3 span { display:inline-grid; place-items:center; min-width:26px; height:26px; padding:0 7px; border-radius:999px; background:var(--surface-muted); border:1px solid var(--border); font-size:12px; }
+.demandas-resumo { margin-top:18px; padding:14px; border:1px solid var(--border); border-radius:14px; background:var(--surface-muted); }
+@media (min-width:900px) { .seguros-lista { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:639px) {
+  .seguro-card { padding:13px; }
+  .seguro-card-head { display:grid; }
+  .seguro-status { justify-self:start; }
+  .seguro-dados { grid-template-columns:1fr; gap:8px; }
+  .seguro-acoes button { flex:1 1 140px; min-height:44px; }
+}
