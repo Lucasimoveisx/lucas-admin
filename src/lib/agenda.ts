@@ -12,6 +12,8 @@
 // - categorias de eventos automáticos: ligar/desligar em agenda_config.
 import { formatarData, formatarReais, somarDias, somarMeses } from './formatar'
 import { ehLocacao } from './imoveis'
+import { chamadoAberto, chamadoAguardandoTerceiro, rotuloDestinoChamado, rotuloStatusChamado } from './chamados'
+import { estadoPagamentoSeguro } from './seguros'
 
 export type Row = Record<string, unknown>
 
@@ -67,7 +69,7 @@ export const CATEGORIAS: { valor: CategoriaEvento; rotulo: string; descricao: st
   { valor: 'laudo', rotulo: 'Laudo', descricao: 'Prazo de apontamentos pós-entrega do laudo de vistoria (5 dias corridos).' },
   { valor: 'contrato', rotulo: 'Contrato', descricao: 'Reajuste anual, aviso de 30 dias e fim da vigência.' },
   { valor: 'chamado', rotulo: 'Chamado', descricao: 'Demandas abertas de inquilinos e proprietários.' },
-  { valor: 'seguro', rotulo: 'Seguro', descricao: 'Renovação da apólice de seguro (incêndio) — 30 dias antes, 7 dias antes e no dia.' },
+  { valor: 'seguro', rotulo: 'Seguro', descricao: 'Boleto do prêmio e renovação da apólice — 30 dias antes, 7 dias antes e no dia.' },
   { valor: 'lembrete', rotulo: 'Lembrete de e-mail', descricao: 'Dias em que o lembrete de pagamento é enviado (antes, no dia, depois).' },
   { valor: 'tarefa', rotulo: 'Tarefa manual', descricao: 'Tarefas que o Lucas cria na própria agenda.' },
 ]
@@ -554,56 +556,59 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
   }
 
   // ---------------------------------------------------------- chamados
-  const STATUS_ABERTO = ['aberto', 'em_analise', 'direcionado', 'aguardando_retorno']
-  // Já repassado/agendado aguardando técnico ou responsável: aparece na
-  // data do agendamento/próximo passo (ou hoje), nunca como atrasado só
-  // por estar aguardando terceiro. Concluído/cancelado não entra.
-  const STATUS_AGUARDANDO_TERCEIRO = ['direcionado', 'aguardando_agendamento', 'agendado', 'em_andamento', 'em_execucao', 'aguardando_peca_retorno']
-  const ROTULO_STATUS_CHAMADO: Record<string, string> = {
-    registrado: 'Registrado', direcionado: 'Direcionado',
-    aguardando_agendamento: 'Aguardando agendamento', agendado: 'Agendado',
-    em_andamento: 'Em andamento', em_execucao: 'Em execução',
-    aguardando_peca_retorno: 'Aguardando peça/retorno',
-    concluido: 'Concluído', cancelado: 'Cancelado',
-  }
+  // A agenda só recebe compromisso com data. Item aguardando terceiro
+  // sem data continua no quadro de Chamados, sem virar tarefa de hoje
+  // nem "atrasado". Se a data combinada passar e ele continuar aberto,
+  // ele reaparece hoje para conferência — ainda sem rótulo de atrasado.
   const hojeAgenda = paraISO(new Date())
   for (const chamado of chamados) {
-    if (!STATUS_ABERTO.includes(String(chamado.status))) continue
-    const statusAcomp = String(chamado.status_acompanhamento ?? '')
-    if (statusAcomp === 'concluido' || statusAcomp === 'cancelado') continue
-    const aguardandoTerceiro = STATUS_AGUARDANDO_TERCEIRO.includes(statusAcomp)
+    if (!chamadoAberto(chamado)) continue
+    const aguardandoTerceiro = chamadoAguardandoTerceiro(chamado)
     const contrato = contratos.find((c) => Number(c.id) === Number(chamado.contrato_id))
     const imovel = contrato ? tituloImovel(contrato, imoveis) : ''
     const inquilino = contrato ? String(contrato.inquilino_nome ?? '') : ''
-    const criado = String(chamado.created_at ?? '').slice(0, 10)
     const responsavel = String(chamado.responsavel_lei ?? '')
     const responsavelTexto = responsavel === 'locador'
-      ? 'Pela lei, é o proprietário quem resolve (art. 22 da Lei do Inquilinato).'
+      ? 'Responsabilidade do proprietário.'
       : responsavel === 'locatario'
-        ? 'Pela lei, é a inquilina quem resolve (art. 23 da Lei do Inquilinato).'
-        : 'Ainda sem classificação: veja de quem é a responsabilidade pela lei (arts. 22 e 23).'
+        ? 'Responsabilidade da inquilina.'
+        : 'Responsabilidade ainda a classificar.'
     const prioridade = (['baixa', 'media', 'alta', 'urgente'].includes(String(chamado.prioridade))
       ? String(chamado.prioridade)
       : 'media') as PrioridadeEvento
     const dataCompromisso = String(chamado.data_agendamento ?? chamado.data_proximo_passo ?? '').slice(0, 10)
-    const dataEvento = aguardandoTerceiro
-      ? (dataCompromisso && dataCompromisso > hojeAgenda ? dataCompromisso : hojeAgenda)
-      : (criado || inicio)
+    if (!dataCompromisso) continue
+    const dataEvento = aguardandoTerceiro && dataCompromisso < hojeAgenda ? hojeAgenda : dataCompromisso
+    if (!dentro(dataEvento, inicio, fim)) continue
+    const destino = rotuloDestinoChamado(chamado.destino_acompanhamento)
+    const proximoPasso = String(chamado.proximo_passo ?? '').trim()
     eventos.push({
       id: `chamado-${Number(chamado.id)}`,
       data: dataEvento,
-      titulo: `${String(chamado.protocolo ?? 'Chamado')} — ${String(chamado.titulo ?? '')}`,
+      titulo: `${rotuloStatusChamado(chamado)} — ${String(chamado.titulo ?? '')}`,
       categoria: 'chamado',
       prioridade,
       imovelTitulo: imovel || undefined,
       inquilinoNome: inquilino || undefined,
-      detalhes: `${responsavelTexto} • status: ${ROTULO_STATUS_CHAMADO[statusAcomp] ?? String(chamado.status)}`,
-      passos: [
-        'Leia a demanda e as fotos, se houver.',
-        'Classifique de quem é a responsabilidade (arts. 22 e 23) — a administração só recebe, classifica e direciona; não orça, não gerencia obra e não contrata prestador.',
-        'Responda à inquilina e direcione ao responsável.',
-        'Quando resolver, registre a resposta e feche o chamado na aba Chamados.',
-      ],
+      detalhes: [
+        responsavelTexto,
+        `Com: ${destino}`,
+        `Status: ${rotuloStatusChamado(chamado)}`,
+        chamado.data_agendamento ? `Agendamento: ${formatarData(String(chamado.data_agendamento).slice(0, 10))}` : '',
+        proximoPasso ? `Próximo passo: ${proximoPasso}` : '',
+        chamado.observacao_acompanhamento ? String(chamado.observacao_acompanhamento) : '',
+      ].filter(Boolean).join(' • '),
+      passos: aguardandoTerceiro
+        ? [
+            'Confira o retorno de quem ficou responsável.',
+            'A administração só registra e direciona; não executa nem acompanha o prestador no local.',
+            'Atualize status, data ou próximo passo na aba Chamados quando houver retorno.',
+          ]
+        : [
+            'Classifique e direcione ao responsável.',
+            'A administração só recebe, classifica e direciona; não executa o serviço.',
+            'Registre o próximo passo na aba Chamados.',
+          ],
       origem: 'automatico',
       vinculo: { tipo: 'chamado', id: Number(chamado.id) },
       contratoId: contrato ? Number(contrato.id) : undefined,
@@ -616,7 +621,6 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
   // (urgência) e no dia (renovar ou trocar de seguradora).
   for (const seguro of seguros) {
     const renovacao = String(seguro.data_renovacao ?? '').slice(0, 10)
-    if (!renovacao) continue
     const contrato = contratos.find((c) => Number(c.id) === Number(seguro.contrato_id))
     const imovel = seguro.imovel_id
       ? imoveis.find((i) => Number(i.id) === Number(seguro.imovel_id))
@@ -635,7 +639,25 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
       contratoId: contrato ? Number(contrato.id) : undefined,
       aba: 'Seguros',
     }
-    const detalhes = `${imovelTitulo} • ${String(seguro.seguradora)} — apólice ${String(seguro.numero_apolice)} • prêmio ${formatarReais(Number(seguro.premio ?? 0))}`
+    const pagamento = estadoPagamentoSeguro(seguro)
+    const detalhes = `${imovelTitulo} • ${String(seguro.seguradora)} — apólice ${String(seguro.numero_apolice)} • prêmio ${formatarReais(Number(seguro.premio ?? 0))} • ${pagamento.rotulo}${pagamento.vencimento ? ` • vencimento ${formatarData(pagamento.vencimento)}` : ''}`
+    if (pagamento.status !== 'pago' && pagamento.vencimento && dentro(pagamento.vencimento, inicio, fim)) {
+      eventos.push({
+        ...base,
+        id: `seguro-${Number(seguro.id)}-boleto-${pagamento.vencimento}`,
+        data: pagamento.vencimento,
+        titulo: `${pagamento.rotulo} do seguro — ${imovelTitulo}`,
+        categoria: 'seguro',
+        prioridade: pagamento.vencimento <= paraISO(new Date()) ? 'urgente' : 'alta',
+        detalhes,
+        passos: [
+          'Confira o boleto atualizado da seguradora/corretora antes de pagar.',
+          'Só marque como pago no sistema depois de ter o comprovante.',
+          'Guarde o comprovante e atualize o status na aba Seguros.',
+        ],
+      })
+    }
+    if (!renovacao) continue
     const avisos: { dias: number; prioridade: PrioridadeEvento; titulo: string; passos: string[] }[] = [
       {
         dias: -30,
