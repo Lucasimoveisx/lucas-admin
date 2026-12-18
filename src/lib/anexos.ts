@@ -7,7 +7,7 @@ import { supabase } from './supabase'
 
 export const BUCKET_CONTRATOS = 'contratos'
 
-export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'laudo_entrada' | 'laudo_saida' | 'contestacao' | 'comprovante_caucao' | 'outro'
+export type TipoAnexo = 'locacao' | 'administracao' | 'intermediacao' | 'termo' | 'laudo_entrada' | 'laudo_saida' | 'contestacao' | 'comprovante_caucao' | 'apolice' | 'boleto_seguro' | 'comprovante_seguro' | 'boleto_condominio' | 'conta_consumo' | 'manual' | 'demonstrativo' | 'outro'
 export type StatusAssinatura = 'assinado' | 'aguardando_assinatura' | 'nao_aplicavel'
 
 export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
@@ -19,7 +19,26 @@ export const ROTULO_TIPO_ANEXO: Record<TipoAnexo, string> = {
   laudo_saida: 'Laudo de vistoria — saída',
   contestacao: 'Apontamentos pós-entrega/manutenção',
   comprovante_caucao: 'Comprovante de caução',
+  apolice: 'Apólice do seguro',
+  boleto_seguro: 'Boleto do seguro',
+  comprovante_seguro: 'Comprovante de pagamento do seguro',
+  boleto_condominio: 'Boleto do condomínio',
+  conta_consumo: 'Conta de consumo (energia/água/gás)',
+  manual: 'Manual de boas-vindas',
+  demonstrativo: 'Demonstrativo',
   outro: 'Outro',
+}
+
+/** Categorias da pasta completa do imóvel (ordem de exibição). */
+export const CATEGORIAS_PASTA = ['Contratos', 'Vistoria', 'Seguro', 'Boletos e comprovantes', 'Outros'] as const
+export type CategoriaPasta = (typeof CATEGORIAS_PASTA)[number]
+
+export function categoriaDoAnexo(tipo: TipoAnexo): CategoriaPasta {
+  if (tipo === 'locacao' || tipo === 'administracao' || tipo === 'intermediacao' || tipo === 'termo') return 'Contratos'
+  if (tipo === 'laudo_entrada' || tipo === 'laudo_saida' || tipo === 'contestacao') return 'Vistoria'
+  if (tipo === 'apolice' || tipo === 'boleto_seguro' || tipo === 'comprovante_seguro') return 'Seguro'
+  if (tipo === 'comprovante_caucao' || tipo === 'boleto_condominio' || tipo === 'conta_consumo' || tipo === 'demonstrativo') return 'Boletos e comprovantes'
+  return 'Outros'
 }
 
 export interface AnexoContrato {
@@ -36,6 +55,8 @@ export interface AnexoContrato {
   assinatura_data?: string | null
   assinatura_plataforma?: string | null
   assinatura_observacao?: string | null
+  titulo?: string | null
+  observacao?: string | null
 }
 
 function textoErro(err: unknown): string {
@@ -85,13 +106,17 @@ export async function enviarAnexo(input: {
   tipo: TipoAnexo
   inquilino_nome: string
   contrato_id: number | null
+  titulo?: string
+  observacao?: string
 }): Promise<AnexoContrato> {
   const pasta = sanitizarParte(input.inquilino_nome)
-  const nome = sanitizarParte(input.arquivo.name.replace(/\.pdf$/i, '')) || 'contrato'
-  const caminho = `${pasta}/${Date.now()}-${nome}.pdf`
+  const extBruta = (input.arquivo.name.match(/\.([^.]+)$/)?.[1] ?? 'pdf').toLowerCase()
+  const ext = ['pdf', 'jpg', 'jpeg', 'png'].includes(extBruta) ? extBruta : 'pdf'
+  const nome = sanitizarParte(input.arquivo.name.replace(/\.[^.]+$/, '')) || 'documento'
+  const caminho = `${pasta}/${Date.now()}-${nome}.${ext}`
   const { error: erroUpload } = await supabase.storage
     .from(BUCKET_CONTRATOS)
-    .upload(caminho, input.arquivo, { contentType: 'application/pdf', upsert: false })
+    .upload(caminho, input.arquivo, { contentType: input.arquivo.type || (ext === 'pdf' ? 'application/pdf' : `image/${ext === 'jpg' ? 'jpeg' : ext}`), upsert: false })
   if (erroUpload) throw new Error(erroUpload.message)
   const { data, error } = await supabase
     .from('anexos_contrato')
@@ -102,6 +127,8 @@ export async function enviarAnexo(input: {
       nome_arquivo: input.arquivo.name,
       caminho,
       tamanho_bytes: input.arquivo.size,
+      titulo: input.titulo?.trim() || null,
+      observacao: input.observacao?.trim() || null,
     })
     .select()
     .single()
@@ -131,5 +158,23 @@ export async function excluirAnexo(anexo: AnexoContrato): Promise<void> {
 /** Vincula um anexo já salvo a um contrato (depois que o contrato é criado). */
 export async function vincularAnexoContrato(anexoId: number, contratoId: number | null): Promise<void> {
   const { error } = await supabase.from('anexos_contrato').update({ contrato_id: contratoId }).eq('id', anexoId)
+  if (error) throw new Error(error.message)
+}
+
+/** URL assinada temporária para visualizar o documento no navegador. */
+export async function urlVisualizarAnexo(anexo: AnexoContrato): Promise<string> {
+  const { data, error } = await supabase.storage.from(BUCKET_CONTRATOS).createSignedUrl(anexo.caminho, 60 * 10)
+  if (error || !data?.signedUrl) throw new Error(error?.message ?? 'Não consegui abrir o documento.')
+  return data.signedUrl
+}
+
+/** Edita título, tipo, observação e vínculo do documento (controle do Lucas). */
+export async function atualizarAnexo(id: number, dados: {
+  titulo?: string | null
+  tipo_documento?: TipoAnexo
+  observacao?: string | null
+  contrato_id?: number | null
+}): Promise<void> {
+  const { error } = await supabase.from('anexos_contrato').update(dados).eq('id', id)
   if (error) throw new Error(error.message)
 }
