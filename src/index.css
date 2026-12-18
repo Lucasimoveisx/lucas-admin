@@ -1191,3 +1191,14 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .seguro-dados { grid-template-columns:1fr; gap:8px; }
   .seguro-acoes button { flex:1 1 140px; min-height:44px; }
 }
+
+/* Pasta completa do imóvel */
+.pasta-imovel { margin: 18px 0 26px; }
+.pasta-categoria { margin: 14px 0; }
+.pasta-categoria h4 { margin: 0 0 8px; font-size: 14px; }
+.pasta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.doc-card { border: 1px solid var(--border); border-left: 4px solid var(--cyan); border-radius: 14px; background: var(--surface-muted); padding: 13px; display: grid; gap: 4px; min-width: 0; }
+.doc-card strong { font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.doc-card .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.doc-card .acao-linha { margin-top: 8px; }
+@media (max-width: 640px) { .pasta-grid { grid-template-columns: 1fr; } }
