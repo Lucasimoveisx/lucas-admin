@@ -58,6 +58,20 @@ import DocumentosFinanceiros from './DocumentosFinanceiros'
 import Notificacoes from './Notificacoes'
 import AgendaContatos from './AgendaContatos'
 import Seguros from './Seguros'
+import {
+  STATUS_ACOMPANHAMENTO,
+  DESTINOS_ACOMPANHAMENTO as DESTINOS_BASE,
+  statusAcompanhamentoDe,
+  statusLegadoDe,
+  rotuloStatusChamado,
+  rotuloDestinoChamado,
+  chamadoAberto,
+  chamadoConcluido,
+  chamadoAguardandoTerceiro,
+  chamadoAtrasado as chamadoAtrasadoCanonico,
+  grupoResponsavelChamado,
+} from '../lib/chamados'
+import { estadoPagamentoSeguro, urlVisualizarApolice, baixarApolice, type Seguro } from '../lib/seguros'
 import { contarNaoLidas } from '../lib/notificacoes'
 import {
   gerarEventosAutomaticos,
@@ -543,42 +557,10 @@ const PRIORIDADES = [
   { valor: 'urgente', rotulo: 'Urgente' },
 ] as const
 
-const STATUS_ACOMPANHAMENTO = [
-  { valor: 'registrado', rotulo: 'Registrado' },
-  { valor: 'direcionado', rotulo: 'Direcionado' },
-  { valor: 'aguardando_agendamento', rotulo: 'Aguardando agendamento' },
-  { valor: 'agendado', rotulo: 'Agendado' },
-  { valor: 'em_andamento', rotulo: 'Em andamento' },
-  { valor: 'em_execucao', rotulo: 'Em execução' },
-  { valor: 'aguardando_peca_retorno', rotulo: 'Aguardando peça/retorno' },
-  { valor: 'concluido', rotulo: 'Concluído' },
-  { valor: 'cancelado', rotulo: 'Cancelado' },
-] as const
-// Chamado já repassado/agendado aguardando técnico ou responsável:
-// é "agendado/em andamento", nunca "atrasado" só por estar aguardando.
-const STATUS_AGUARDANDO_TERCEIRO = ['direcionado', 'aguardando_agendamento', 'agendado', 'em_andamento', 'em_execucao', 'aguardando_peca_retorno']
 const DESTINOS_ACOMPANHAMENTO = [
   { valor: '', rotulo: 'Ainda vou direcionar' },
-  { valor: 'porto', rotulo: 'Porto' },
-  { valor: 'proprietario', rotulo: 'Proprietário' },
-  { valor: 'sindico', rotulo: 'Síndico / condomínio' },
-  { valor: 'prestador', rotulo: 'Prestador' },
-  { valor: 'outro', rotulo: 'Outro' },
+  ...DESTINOS_BASE,
 ] as const
-function statusAcompanhamentoDe(c: Row): string {
-  if (c.status_acompanhamento) return String(c.status_acompanhamento)
-  if (c.status === 'direcionado') return 'direcionado'
-  if (c.status === 'aguardando_retorno') return 'aguardando_agendamento'
-  if (c.status === 'resolvido' || c.status === 'fechado') return 'concluido'
-  return 'registrado'
-}
-function statusLegadoDe(status: string): string {
-  if (status === 'direcionado') return 'direcionado'
-  if (status === 'aguardando_agendamento' || status === 'agendado' || status === 'em_andamento' || status === 'em_execucao' || status === 'aguardando_peca_retorno') return 'aguardando_retorno'
-  if (status === 'concluido') return 'resolvido'
-  if (status === 'cancelado') return 'fechado'
-  return 'aberto'
-}
 
 export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () => void }) {
   const confirmarAcao = useConfirmacao()
@@ -656,7 +638,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [pendenciaAberta, setPendenciaAberta] = useState('')
   const [pendenciasExpandidas, setPendenciasExpandidas] = useState(true)
   const [filtroPendencias, setFiltroPendencias] = useState<'todas' | 'manutencao' | 'registro'>('todas')
-  const [resumoExpandido, setResumoExpandido] = useState(true)
+  const [resumoExpandido, setResumoExpandido] = useState(false)
   const [railExpandido, setRailExpandido] = useState(true)
   const [previsaoExpandida, setPrevisaoExpandida] = useState(true)
   const [preferenciasPendencias, setPreferenciasPendencias] = useState<Row[]>([])
@@ -2932,7 +2914,39 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     ].join(' ').toLocaleLowerCase('pt-BR').includes(termo)
   })
   const clienteDetalhe = clientes.find((c) => c.chave === clienteSelecionado) ?? null
-  const chamadosAbertos = chamados.filter((c) => ['aberto', 'em_analise', 'em análise'].includes(String(c.status)))
+  const chamadosAbertos = chamados.filter(chamadoAberto)
+  const chamadosConcluidos = chamados.filter(chamadoConcluido)
+  const segurosNaoPagos = seguros.filter((seguro) => estadoPagamentoSeguro(seguro).status === 'nao_pago')
+  async function visualizarSeguroAdmin(seguro: Row) {
+    limparMensagens()
+    const janela = window.open('', '_blank')
+    try {
+      const url = await urlVisualizarApolice(seguro as unknown as Seguro)
+      if (janela) janela.location.href = url
+      else window.location.href = url
+    } catch (err) {
+      janela?.close()
+      setErro(err instanceof Error ? err.message : 'Não consegui abrir a apólice.')
+    }
+  }
+  async function baixarSeguroAdmin(seguro: Row) {
+    limparMensagens()
+    try {
+      const blob = await baixarApolice(seguro as unknown as Seguro)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = String(seguro.nome_arquivo ?? 'apolice.pdf')
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui baixar a apólice.')
+    }
+  }
+  function resumoSeguro(seguro: Row): string {
+    const pagamento = estadoPagamentoSeguro(seguro)
+    return `${String(seguro.seguradora ?? '')} — apólice ${String(seguro.numero_apolice ?? '')}${pagamento.segurada ? ` • segurada(o): ${pagamento.segurada}` : ''} • ${pagamento.rotulo}: ${formatarReais(Number(seguro.premio ?? 0))}${pagamento.vencimento ? `, venc. ${formatarData(pagamento.vencimento)}` : ''} • vigência até ${formatarData(seguro.fim_vigencia)} • ${seguro.arquivo ? 'PDF anexo' : 'PDF ainda não anexado'}`
+  }
   const consumoPendente = consumo.filter((c) => c.status === 'pendente')
   const hoje = hojeISO()
   const mesNome = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
@@ -2955,6 +2969,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const eventosAgendaPendentes = filtrarCategorias(eventosAgendaAposEstado, categoriasAgendaDesligadas)
   const agendaHoje = eventosAgendaPendentes.filter((e) => e.data === hoje).length
   const agendaAtrasadas = eventosAgendaPendentes.filter((e) => e.data < hoje).length
+  const agendaAtrasadasSemChamados = eventosAgendaPendentes.filter((e) => e.data < hoje && e.categoria !== 'chamado').length
   // Contador nas abas (só aparece quando há algo pendente).
   const contagemAbas: Record<string, number> = {
     Agenda: agendaAtrasadas,
@@ -2988,7 +3003,17 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const maxGrafico = Math.max(1, ...grafico.flatMap((g) => [g.previsto, g.recebido]))
   const imoveisAlugados = imoveis.filter((i) => i.status === 'alugado').length
   const ocupacaoCarteira = imoveis.length ? Math.round((imoveisAlugados / imoveis.length) * 100) : 0
-  const proximosEventos = eventosAgendaPendentes.filter((e) => e.data >= hoje).slice(0, 5)
+  const proximosEventos = (() => {
+    const vistos = new Set<string>()
+    return eventosAgendaPendentes.filter((e) => {
+      if (e.data < hoje) return false
+      if (e.categoria !== 'chamado') return true
+      const chave = `${e.data}:${e.detalhes.match(/Com: ([^•]+)/)?.[1]?.trim() ?? e.titulo}`
+      if (vistos.has(chave)) return false
+      vistos.add(chave)
+      return true
+    }).slice(0, 5)
+  })()
   const atividadesRecentes = auditoria.slice(0, 5)
   const amanha = somarDias(hoje, 1)
   const saudacaoDia = horaAtual < 12 ? 'Bom dia' : horaAtual < 18 ? 'Boa tarde' : 'Boa noite'
@@ -3000,16 +3025,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const limitePendencias = somarDias(hoje, 30)
   const pendenciasBase: PendenciaDashboard[] = [
     ...eventosAgendaPendentes
-      .filter((e) => e.data <= limitePendencias && !(e.categoria === 'laudo' && laudos.length > 0))
+      .filter((e) => e.data <= limitePendencias && e.categoria !== 'chamado' && !(e.categoria === 'laudo' && laudos.length > 0))
       .map((e) => ({
         id: `agenda:${e.id}`, data: e.data, titulo: e.titulo,
         subtitulo: [e.imovelTitulo, e.inquilinoNome].filter(Boolean).join(' • '),
         detalhe: [e.detalhes, ...(e.passos ?? [])].filter(Boolean).join('\n'),
         prioridade: e.prioridade, aba: (e.aba && (ABAS as readonly string[]).includes(e.aba) ? e.aba : 'Agenda') as Aba,
-        rotulo: e.categoria === 'chamado' ? 'Manutenção' : e.categoria === 'laudo' ? 'Registro' : e.categoria === 'cobranca' ? 'Cobrança' : 'Registro', grupo: e.categoria === 'chamado' ? 'manutencao' as const : 'registro' as const,
+        rotulo: e.categoria === 'seguro' ? 'Seguro' : e.categoria === 'cobranca' ? 'Cobrança' : 'Registro', grupo: 'registro' as const,
       })),
     ...documentosFinanceiros
-      .filter((d) => String(d.data ?? '') <= limitePendencias)
+      .filter((d) => String(d.data ?? '') <= limitePendencias && !(seguros.length > 0 && /seguro|apólice|apolice/i.test(String(d.descricao ?? ''))))
       .map((d) => ({
         id: `documento:${String(d.id)}`, data: String(d.data ?? hoje),
         titulo: String(d.descricao ?? 'Conta/documento').split(' — ')[0],
@@ -3027,11 +3052,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         aba: 'Consumo' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
     ...laudos
-      .filter((l) => ['recebida', 'em_analise'].includes(String(l.contestacao_status)) || (l.prazo_contestacao && String(l.prazo_contestacao) <= limitePendencias && String(l.contestacao_status) !== 'encerrada'))
+      .filter((l) => ['recebida', 'em_analise'].includes(String(l.contestacao_status)) || (l.prazo_contestacao && String(l.prazo_contestacao) >= hoje && String(l.prazo_contestacao) <= limitePendencias && !['encerrada', 'respondida'].includes(String(l.contestacao_status))))
       .map((l) => ({
         id: `laudo:${String(l.id)}`, data: String(l.prazo_contestacao ?? l.contestacao_recebida_em ?? hoje),
         titulo: `Laudo de ${String(l.tipo)} nº ${String(l.numero ?? '—')} ${String(l.status) === 'contestado' ? 'com apontamentos' : ''}`.trim(),
-        subtitulo: `Apontamentos pós-entrega: ${String(l.contestacao_status ?? '')} • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
+        subtitulo: `Apontamentos pós-entrega • prazo ${l.prazo_contestacao ? formatarData(l.prazo_contestacao) : '—'}`,
         detalhe: [String(l.itens_contestados ?? ''), String(l.observacao ?? '')].filter(Boolean).join('\n'),
         prioridade: 'alta' as const, aba: 'Laudos de vistoria' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
@@ -3050,12 +3075,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       || pesoPrioridade[a.prioridade] - pesoPrioridade[b.prioridade]
       || a.data.localeCompare(b.data) || a.titulo.localeCompare(b.titulo))
   const pendenciasUnicas = [...new Map(pendenciasDashboard.map((x) => [x.id, x])).values()]
-  const pendenciasManutencao = pendenciasUnicas.filter((x) => x.grupo === 'manutencao')
   const pendenciasRegistro = pendenciasUnicas.filter((x) => x.grupo === 'registro')
   const pendenciasFiltradas = filtroPendencias === 'todas' ? pendenciasUnicas : pendenciasUnicas.filter((x) => x.grupo === filtroPendencias)
   const tituloCurtoPendencia = (titulo: string) => titulo.replace(/^[A-Z]{2,}\d*-\d{8}-\d+\s*[—-]\s*/, '')
-  const rotuloDestino = (valor: unknown) => DESTINOS_ACOMPANHAMENTO.find((d) => d.valor === String(valor ?? ''))?.rotulo ?? String(valor ?? 'Ainda vou direcionar')
-  const rotuloStatusAcomp = (c: Row) => STATUS_ACOMPANHAMENTO.find((x) => x.valor === statusAcompanhamentoDe(c))?.rotulo ?? statusAcompanhamentoDe(c)
+  const rotuloStatusAcomp = rotuloStatusChamado
   // --- Dashboard escalável (10+ imóveis): resumo primeiro, detalhe por
   // grupo. Agrupa por imóvel e por responsável, prioriza atrasado e
   // urgente/alta, e cada grupo mostra poucos itens com "ver mais".
@@ -3067,16 +3090,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   // Atrasado só é o chamado ainda na fila da administração (registrado)
   // com data vencida. Agendado/em andamento aguardando terceiro nunca
   // entra como atrasado nem como concluído.
-  const chamadoAtrasado = (c: Row) => {
-    const st = statusAcompanhamentoDe(c)
-    if (['concluido', 'cancelado', ...STATUS_AGUARDANDO_TERCEIRO].includes(st)) return false
-    return [c.data_proximo_passo, c.data_agendamento].some((d) => d && String(d).slice(0, 10) < hoje)
-  }
+  const chamadoAtrasado = (c: Row) => chamadoAtrasadoCanonico(c, hoje)
   const corDoChamado = (c: Row): 'manutencao' | 'aguardando' | 'atrasado' | 'concluido' => {
     const st = statusAcompanhamentoDe(c)
     if (['concluido', 'cancelado'].includes(st)) return 'concluido'
     if (chamadoAtrasado(c)) return 'atrasado'
-    if (STATUS_AGUARDANDO_TERCEIRO.includes(st)) return 'aguardando'
+    if (chamadoAguardandoTerceiro(c)) return 'aguardando'
     return 'manutencao'
   }
   const pesoUrgenciaChamado = (c: Row) => ({ urgente: 0, alta: 1, media: 2, baixa: 3 } as Record<string, number>)[String(c.prioridade ?? 'media')] ?? 2
@@ -3085,9 +3104,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     || pesoUrgenciaChamado(a) - pesoUrgenciaChamado(b)
     || String(a.data_proximo_passo ?? a.data_agendamento ?? '9999').localeCompare(String(b.data_proximo_passo ?? b.data_agendamento ?? '9999'))
     || Number(a.id) - Number(b.id))
-  const chamadosBoardAbertos = ordenarChamadosDash(chamados.filter((c) => !['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))))
-  const chamadosBoardConcluidos = ordenarChamadosDash(chamados.filter((c) => ['concluido', 'cancelado'].includes(statusAcompanhamentoDe(c))))
-  const chamadosAguardando = chamadosBoardAbertos.filter((c) => corDoChamado(c) === 'aguardando' || corDoChamado(c) === 'atrasado')
+  const chamadosBoardAbertos = ordenarChamadosDash(chamadosAbertos)
+  const chamadosBoardConcluidos = ordenarChamadosDash(chamadosConcluidos)
+  const chamadosAguardando = chamadosBoardAbertos.filter(chamadoAguardandoTerceiro)
   const chamadosAtrasados = chamadosBoardAbertos.filter(chamadoAtrasado)
   const imoveisComChamado = [...new Map(chamados.map((c) => { const i = imovelDoChamado(c); return [i.id, i] as const })).values()]
     .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR'))
@@ -3112,9 +3131,20 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       b.itens.filter(chamadoAtrasado).length - a.itens.filter(chamadoAtrasado).length
       || b.itens.length - a.itens.length || a.titulo.localeCompare(b.titulo, 'pt-BR'))
   }
-  const abertosPorImovelDash = agruparDash(abertosFiltradosDash, imovelDoChamado)
   const concluidosPorImovelDash = agruparDash(concluidosFiltradosDash, imovelDoChamado)
-  const aguardandoPorDestino = agruparDash(abertosFiltradosDash, (c) => ({ id: String(c.destino_acompanhamento ?? ''), titulo: rotuloDestino(c.destino_acompanhamento) }))
+  const aguardandoPorDestino = agruparDash(abertosFiltradosDash, (c) => grupoResponsavelChamado(c))
+    .sort((a, b) => (grupoResponsavelChamado(a.itens[0]).ordem - grupoResponsavelChamado(b.itens[0]).ordem))
+  const gruposChamados = (() => {
+    const mapa = new Map<string, { id: string; titulo: string; ordem: number; itens: Row[] }>()
+    for (const c of chamados) {
+      const grupo = grupoResponsavelChamado(c)
+      if (!mapa.has(grupo.id)) mapa.set(grupo.id, { ...grupo, itens: [] })
+      mapa.get(grupo.id)!.itens.push(c)
+    }
+    return [...mapa.values()]
+      .map((grupo) => ({ ...grupo, itens: ordenarChamadosDash(grupo.itens) }))
+      .sort((a, b) => a.ordem - b.ordem || a.titulo.localeCompare(b.titulo, 'pt-BR'))
+  })()
   const grupoDashAberto = (chave: string, itens: Row[]) => gruposDashAbertos[chave] ?? (chamados.length <= 12 || itens.some(chamadoAtrasado))
   const limiteGrupoDash = (chave: string) => limitesGrupoDash[chave] ?? 4
   async function salvarPreferenciasPendencias(itens: { chave: string; prioridade: string; ordem: number }[]) {
@@ -3371,13 +3401,13 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     for (const contrato of contratos) if (bate(contrato.id, contrato.inquilino_nome, contrato.locador_nome, rotuloTipoContrato(tipoContrato(contrato)), contrato.codigo_portal))
       resultados.push({ id: `contrato-${String(contrato.id)}`, tipo: 'Contrato', titulo: `${rotuloTipoContrato(tipoContrato(contrato))} — ${String(contrato.inquilino_nome)}`, detalhe: `Proprietário: ${String(contrato.locador_nome)} • ${formatarReais(Number(contrato.aluguel ?? 0))}`, abrir: () => { setAba('Contratos'); editarContrato(contrato) } })
     for (const chamado of chamados) if (bate(chamado.protocolo, chamado.titulo, chamado.descricao, chamado.status))
-      resultados.push({ id: `chamado-${String(chamado.id)}`, tipo: 'Chamado', titulo: `${String(chamado.protocolo)} — ${String(chamado.titulo)}`, detalhe: ROTULO_STATUS[String(chamado.status)] ?? String(chamado.status), abrir: () => setAba('Chamados') })
+      resultados.push({ id: `chamado-${String(chamado.id)}`, tipo: 'Chamado', titulo: `${String(chamado.protocolo)} — ${String(chamado.titulo)}`, detalhe: `${rotuloStatusChamado(chamado)} • ${rotuloDestinoChamado(chamado.destino_acompanhamento)}`, abrir: () => setAba('Chamados') })
     for (const anexo of anexos) if (bate(anexo.nome_arquivo, anexo.inquilino_nome, ROTULO_TIPO_ANEXO[anexo.tipo_documento], anexo.assinantes, anexo.assinatura_plataforma))
       resultados.push({ id: `anexo-${anexo.id}`, tipo: 'Documento', titulo: anexo.nome_arquivo, detalhe: `${ROTULO_TIPO_ANEXO[anexo.tipo_documento]} • ${anexo.inquilino_nome}`, abrir: () => selecionarCliente(normalizarBusca(anexo.inquilino_nome).trim() ? anexo.inquilino_nome.toLocaleLowerCase('pt-BR') : '') })
     for (const doc of documentosFinanceiros) if (bate(doc.descricao, doc.tipo, doc.competencia))
       resultados.push({ id: `docfin-${String(doc.id)}`, tipo: 'Documento', titulo: String(doc.descricao), detalhe: `${formatarReais(Number(doc.valor ?? 0))} • ${formatarData(doc.data)}`, abrir: () => setAba('Documentos & Relatórios') })
     for (const seguro of seguros) if (bate(seguro.numero_apolice, seguro.seguradora, seguro.observacao))
-      resultados.push({ id: `seguro-${String(seguro.id)}`, tipo: 'Seguro', titulo: `Apólice ${String(seguro.numero_apolice ?? '')}`, detalhe: String(seguro.seguradora ?? ''), abrir: () => setAba('Seguros') })
+      resultados.push({ id: `seguro-${String(seguro.id)}`, tipo: 'Seguro', titulo: `Apólice ${String(seguro.numero_apolice ?? '')}`, detalhe: `${String(seguro.seguradora ?? '')} • ${estadoPagamentoSeguro(seguro).rotulo}`, abrir: () => setAba('Seguros') })
     return resultados.slice(0, 14)
   })()
 
@@ -3480,9 +3510,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <p className="dashboard-eyebrow">Dashboard • {mesNome}</p>
               <h2>{saudacaoDia}, <span>{perfil.nome}</span></h2>
               <p className="boas-vindas-curta">
-                Hoje: {pendenciasManutencao.filter((x) => x.data <= hoje).length} manutenção • {pendenciasRegistro.filter((x) => x.data <= hoje).length} registro.
+                Hoje: {chamadosBoardAbertos.length} chamado(s) aberto(s) • {pendenciasUnicas.filter((x) => x.data <= hoje).length} outra(s) pendência(s).
                 {' '}Amanhã: {compromissosAmanha.length} compromisso(s).
-                {agendaAtrasadas > 0 ? ` ${agendaAtrasadas} atrasado(s).` : ''}
+                {chamadosAtrasados.length + agendaAtrasadasSemChamados > 0 ? ` ${chamadosAtrasados.length + agendaAtrasadasSemChamados} atrasado(s).` : ''}
               </p>
             </div>
             <div className="dashboard-actions dashboard-actions-compactas" aria-label="Ações rápidas">
@@ -3493,10 +3523,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </div>
           <div className="dash-kpis" aria-label="Indicadores da operação">
             <button type="button" className="dash-kpi" onClick={() => setAba('Imóveis')}><span>Imóveis administrados</span><strong>{imoveis.length}</strong><small>{imoveisAlugados} alugado(s) • {contratosLocacaoAtivos.length} locação(ões) ativa(s)</small></button>
-            <button type="button" className="dash-kpi manutencao" onClick={() => setAba('Chamados')}><span>Chamados abertos</span><strong>{chamadosBoardAbertos.length}</strong><small>{pendenciasManutencao.length} pendência(s) de manutenção</small></button>
+            <button type="button" className="dash-kpi manutencao" onClick={() => setAba('Chamados')}><span>Chamados abertos</span><strong>{chamadosBoardAbertos.length}</strong><small>{chamadosAguardando.length} aguardando responsável</small></button>
             <button type="button" className="dash-kpi aguardando" onClick={() => setAba('Chamados')}><span>Aguardando retorno</span><strong>{chamadosAguardando.length}</strong><small>Porto, proprietário, síndico ou prestador</small></button>
-            <button type="button" className="dash-kpi alerta" onClick={() => setAba('Agenda')}><span>Atrasados / hoje</span><strong>{chamadosAtrasados.length + agendaAtrasadas} / {agendaHoje}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
-            <button type="button" className="dash-kpi ok" onClick={() => setAba('Chamados')}><span>Concluídos / registro</span><strong>{chamadosBoardConcluidos.length}</strong><small>{pendenciasRegistro.length} registro(s) em acompanhamento</small></button>
+            <button type="button" className="dash-kpi alerta" onClick={() => setAba('Agenda')}><span>Atrasados / hoje</span><strong>{chamadosAtrasados.length + agendaAtrasadasSemChamados} / {agendaHoje}</strong><small>Amanhã: {compromissosAmanha.length} compromisso(s)</small></button>
+            <button type="button" className="dash-kpi ok" onClick={() => setAba('Chamados')}><span>Concluídos / registro</span><strong>{chamadosBoardConcluidos.length}</strong><small>Sem ação pendente</small></button>
             <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Intermediação prevista</span><strong>{formatarReais(intermediacaoTotal)}</strong><small>Valor total • vistoria {formatarReais(vistoriaTotal)}</small></button>
             <button type="button" className="dash-kpi dinheiro" onClick={() => setAba('Contratos')}><span>Administração / mês</span><strong>{formatarReais(taxaMensalPrevista)}</strong><small>A partir do 2º aluguel recebido</small></button>
             <button type="button" className="dash-kpi" onClick={() => setAba('Financeiro')}><span>A receber</span><strong>{formatarReais(totalReceber)}</strong><small>{cobrancas.filter((c) => c.status === 'pendente').length} cobrança(s) pendente(s) • envio {config?.geral_ativo ? 'LIGADO' : 'DESLIGADO'}</small></button>
@@ -3530,39 +3560,26 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
             <span className="dash-filtro-resumo">{abertosFiltradosDash.length} aberto(s) • {concluidosFiltradosDash.length} concluído(s) no filtro</span>
           </div>
+          {segurosNaoPagos.length > 0 && (
+            <section className="seguro-alerta-dashboard" aria-label="Seguro com boleto não pago">
+              {segurosNaoPagos.map((seguro) => (
+                <div key={String(seguro.id)}>
+                  <strong>Seguro — boleto não pago</strong>
+                  <span>{resumoSeguro(seguro)}</span>
+                  <span className="acao-linha">
+                    {seguro.arquivo ? (<>
+                      <button type="button" className="btn-sm btn-gold" onClick={() => void visualizarSeguroAdmin(seguro)}>Visualizar apólice</button>
+                      <button type="button" className="btn-sm" onClick={() => void baixarSeguroAdmin(seguro)}>Baixar PDF</button>
+                    </>) : <button type="button" className="btn-sm btn-gold" onClick={() => setAba('Seguros')}>Anexar PDF</button>}
+                    <button type="button" className="btn-sm" onClick={() => setAba('Seguros')}>Abrir Seguros</button>
+                  </span>
+                </div>
+              ))}
+            </section>
+          )}
           <section className="dash-board" aria-label="Quadro da operação">
             <div className="dash-coluna">
-              <h3>Manutenção aberta <span>{abertosFiltradosDash.length}</span></h3>
-              {abertosPorImovelDash.length === 0 ? <p className="muted">Nenhum chamado aberto neste filtro.</p> : abertosPorImovelDash.map((grupo) => {
-                const chave = `abertos:${grupo.id}`; const aberto = grupoDashAberto(chave, grupo.itens); const limite = limiteGrupoDash(chave)
-                const atrasadosGrupo = grupo.itens.filter(chamadoAtrasado).length
-                return (
-                  <div key={chave} className="dash-grupo">
-                    <button type="button" className="dash-grupo-head" aria-expanded={aberto}
-                      onClick={() => setGruposDashAbertos((atual) => ({ ...atual, [chave]: !aberto }))}>
-                      <strong>{grupo.titulo}</strong>
-                      <span>{atrasadosGrupo > 0 ? `${atrasadosGrupo} atrasado(s) • ` : ''}{grupo.itens.length} {aberto ? '▴' : '▾'}</span>
-                    </button>
-                    {aberto && (<>
-                      {grupo.itens.slice(0, limite).map((c) => (
-                        <button key={String(c.id)} type="button" className={`dash-item ${corDoChamado(c)}`} onClick={() => setAba('Chamados')}>
-                          <strong>{tituloCurtoPendencia(String(c.titulo ?? 'Chamado'))}</strong>
-                          <small>{rotuloStatusAcomp(c)} • {rotuloDestino(c.destino_acompanhamento)} • prioridade {String(c.prioridade ?? 'media')}{c.proximo_passo ? ` • Próximo: ${String(c.proximo_passo)}` : ''}</small>
-                        </button>
-                      ))}
-                      {grupo.itens.length > 4 && (
-                        <button type="button" className="btn-compacto dash-ver-mais"
-                          onClick={() => setLimitesGrupoDash((atual) => ({ ...atual, [chave]: limite >= grupo.itens.length ? 4 : limite + 6 }))}>
-                          {limite >= grupo.itens.length ? 'Ver menos' : `Ver mais (${grupo.itens.length - limite} restantes)`}
-                        </button>
-                      )}
-                    </>)}
-                  </div>
-                )
-              })}
-            </div>
-            <div className="dash-coluna">
-              <h3>Aguardando quem <span>{abertosFiltradosDash.length}</span></h3>
+              <h3>Chamados por responsável <span>{abertosFiltradosDash.length}</span></h3>
               {aguardandoPorDestino.length === 0 ? <p className="muted">Nada aguardando neste filtro.</p> : aguardandoPorDestino.map((grupo) => {
                 const chave = `destino:${grupo.id || 'sem-destino'}`; const aberto = grupoDashAberto(chave, grupo.itens); const limite = limiteGrupoDash(chave)
                 const atrasadosGrupo = grupo.itens.filter(chamadoAtrasado).length
@@ -3626,17 +3643,17 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           </section>
           <div className="dashboard-layout">
           <div className="dashboard-main">
-          <section className="card pendencias-card" aria-label="Pendências">
+          <section className="card pendencias-card" aria-label="Outras pendências">
             <div className="pendencias-head">
               <div>
-                <button type="button" className="pendencias-toggle" aria-expanded={pendenciasExpandidas} onClick={() => setPendenciasExpandidas((v) => !v)}><h3>Pendências {pendenciasExpandidas ? "▴" : "▾"}</h3></button>
-                <p className="muted">{pendenciasManutencao.length} manutenção • {pendenciasRegistro.length} registro. Toque no título para abrir.</p>
+                <button type="button" className="pendencias-toggle" aria-expanded={pendenciasExpandidas} onClick={() => setPendenciasExpandidas((v) => !v)}><h3>Outras pendências {pendenciasExpandidas ? "▴" : "▾"}</h3></button>
+                <p className="muted">Chamados ficam no quadro acima. Aqui entram seguro, cobrança, laudo e contas. Toque no título para abrir.</p>
               </div>
               <span className="pendencias-total">{pendenciasUnicas.length}</span>
             </div>
             {!pendenciasExpandidas ? null : pendenciasFiltradas.length === 0 ? <p className="muted">Nenhuma pendência neste filtro.</p> : (<>
               <div className="pendencias-filtros" role="tablist" aria-label="Tipo de pendência">
-                {([['todas', `Todas ${pendenciasUnicas.length}`], ['manutencao', `Manutenção ${pendenciasManutencao.length}`], ['registro', `Registro ${pendenciasRegistro.length}`]] as const).map(([valor, rotulo]) => (
+                {([['todas', `Todas ${pendenciasUnicas.length}`], ['registro', `Registro ${pendenciasRegistro.length}`]] as const).map(([valor, rotulo]) => (
                   <button key={valor} type="button" role="tab" aria-selected={filtroPendencias === valor} className={filtroPendencias === valor ? 'ativo' : ''} onClick={() => { setFiltroPendencias(valor); setPendenciasLimite(12) }}>{rotulo}</button>
                 ))}
               </div>
@@ -3832,7 +3849,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <h3>Demandas abertas</h3>
               {chamadosAbertos.length === 0 ? <p className="muted">Nenhuma demanda aberta.</p> : (
                 <ul className="section-list">
-                  {chamadosAbertos.slice(0, 5).map((c) => <li key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — <StatusBadge valor={String(c.status)} rotulo={ROTULO_STATUS[String(c.status)] ?? String(c.status)} /></li>)}
+                  {chamadosAbertos.slice(0, 5).map((c) => <li key={c.id as number}>{String(c.protocolo)} — {String(c.titulo)} — <StatusBadge valor={statusAcompanhamentoDe(c)} rotulo={rotuloStatusChamado(c)} /></li>)}
                 </ul>
               )}
               <p className="muted">Taxa de administração: 10% — só a partir do 2º aluguel recebido (configurável por contrato). Exemplo — taxa: {taxaAdministracao(1000, 1).explicacao} | {taxaAdministracao(1000, 2).explicacao}</p>
@@ -4135,7 +4152,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               {clienteDetalhe.seguros.length > 0 && (
                 <ul className="section-list">
                   {clienteDetalhe.seguros.map((seguro) => (
-                    <li key={String(seguro.id)}>{String(seguro.seguradora ?? '')} — apólice {String(seguro.numero_apolice ?? '')} — vigência até {formatarData(seguro.fim_vigencia)} — prêmio {formatarReais(Number(seguro.premio ?? 0))}</li>
+                    <li key={String(seguro.id)}>
+                      {resumoSeguro(seguro)}
+                      <span className="acao-linha mt-8">
+                        {seguro.arquivo ? (<>
+                          <button type="button" className="btn-sm btn-gold" onClick={() => void visualizarSeguroAdmin(seguro)}>Visualizar apólice</button>
+                          <button type="button" className="btn-sm" onClick={() => void baixarSeguroAdmin(seguro)}>Baixar PDF</button>
+                        </>) : <button type="button" className="btn-sm btn-gold" onClick={() => setAba('Seguros')}>Anexar PDF</button>}
+                        <button type="button" className="btn-sm" onClick={() => setAba('Seguros')}>Abrir Seguros</button>
+                      </span>
+                    </li>
                   ))}
                 </ul>
               )}
@@ -4195,6 +4221,28 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           {imoveis.filter((i) => Number(i.id) === historicoImovelId).map((i) => <div key={`hist-imovel-${String(i.id)}`}>{HistoricoImovel({ imovel: i })}</div>)}
+          {seguros.length > 0 && (
+            <section className="imovel-seguros" aria-label="Seguros dos imóveis">
+              <h3>Seguro do imóvel</h3>
+              {seguros.map((seguro) => {
+                const contratoSeguro = contratos.find((c) => Number(c.id) === Number(seguro.contrato_id))
+                const imovelSeguro = imoveis.find((i) => Number(i.id) === Number(seguro.imovel_id ?? contratoSeguro?.imovel_id))
+                return (
+                  <article key={String(seguro.id)} className="seguro-card">
+                    <strong>{imovelSeguro ? String(imovelSeguro.titulo) : 'Imóvel não vinculado'}</strong>
+                    <p>{resumoSeguro(seguro)}</p>
+                    <div className="acao-linha">
+                      {seguro.arquivo ? (<>
+                        <button type="button" className="btn-sm btn-gold" onClick={() => void visualizarSeguroAdmin(seguro)}>Visualizar apólice</button>
+                        <button type="button" className="btn-sm" onClick={() => void baixarSeguroAdmin(seguro)}>Baixar PDF</button>
+                      </>) : <button type="button" className="btn-sm btn-gold" onClick={() => setAba('Seguros')}>Anexar PDF</button>}
+                      <button type="button" className="btn-sm" onClick={() => setAba('Seguros')}>Abrir Seguros</button>
+                    </div>
+                  </article>
+                )
+              })}
+            </section>
+          )}
           <h3 id="form-imovel">{editandoImovelId ? 'Editar imóvel' : 'Cadastrar imóvel'}</h3>
           <form onSubmit={salvarImovel} className="form-grid form-premium">
             <label>Tipo do imóvel
@@ -4281,7 +4329,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                   <h3>Chamados que ela vê</h3>
                   {previewDados.chamados.length === 0 ? <p className="muted">Nenhum chamado aberto.</p> : previewDados.chamados.map((ch) => (
-                    <p key={ch.id}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={String(ch.status)} rotulo={ROTULO_STATUS[String(ch.status)] ?? String(ch.status)} /></p>
+                    <p key={ch.id}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={statusAcompanhamentoDe(ch as unknown as Row)} rotulo={rotuloStatusChamado(ch as unknown as Row)} /></p>
                   ))}
                 </>
               )}
@@ -4315,7 +4363,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   ))}
                   <h3>Chamados dos meus imóveis</h3>
                   {previewLocadorDados.chamados.length === 0 ? <p className="muted">Nenhum chamado.</p> : previewLocadorDados.chamados.map((ch) => (
-                    <p key={Number(ch.id)}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={String(ch.status)} rotulo={ROTULO_STATUS[String(ch.status)] ?? String(ch.status)} /></p>
+                    <p key={Number(ch.id)}>{String(ch.protocolo)} — {String(ch.titulo)} — <StatusBadge valor={statusAcompanhamentoDe(ch as unknown as Row)} rotulo={rotuloStatusChamado(ch as unknown as Row)} /></p>
                   ))}
                 </>
               )}
@@ -4849,8 +4897,12 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
           <p className="muted">Receba, classifique, direcione e acompanhe. Nada aqui envia mensagem nem gera acesso.</p>
           {!acompanhamentoPronto && <p className="aviso">Para guardar protocolo externo, agendamento e linha do tempo completa, rode a migration 0019 no Supabase.</p>}
           {chamados.length === 0 ? <p className="muted">Nenhum chamado registrado.</p> : (
-            <div className="chamados-lista">
-              {chamados.map((c) => {
+            <div className="chamados-grupos">
+              {gruposChamados.map((grupo) => (
+                <section key={grupo.id} className="chamados-grupo" aria-label={grupo.titulo}>
+                  <h3>{grupo.titulo} <span>{grupo.itens.length}</span></h3>
+                  <div className="chamados-lista">
+              {grupo.itens.map((c) => {
                 const id = Number(c.id); const aberto = chamadoAbertoId === id; const statusAcomp = statusAcompanhamentoDe(c)
                 const timeline = chamadoMensagens.filter((m) => Number(m.chamado_id) === id)
                 return (
@@ -4867,7 +4919,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                       <div className="chamado-detalhe">
                         <div className="chamado-grade">
                           <p><span>Responsável (lei)</span><strong>{c.responsavel_lei === 'locador' ? 'Locador' : c.responsavel_lei === 'locatario' ? 'Inquilino(a)' : 'A classificar'}</strong></p>
-                          <p><span>Direcionado para</span><strong>{c.destino_acompanhamento ? (ROTULO_TIPO_GERAL[String(c.destino_acompanhamento)] ?? String(c.destino_acompanhamento)) : (c.responsavel_encaminhamento ? formatarCelula('responsavel_encaminhamento', c.responsavel_encaminhamento) : 'Ainda não')}</strong></p>
+                          <p><span>Direcionado para</span><strong>{c.destino_acompanhamento ? rotuloDestinoChamado(c.destino_acompanhamento) : (c.responsavel_encaminhamento ? formatarCelula('responsavel_encaminhamento', c.responsavel_encaminhamento) : 'Ainda não')}</strong></p>
                           <p><span>Data do direcionamento</span><strong>{formatarData(c.data_direcionamento)}</strong></p>
                           <p><span>Protocolo externo</span><strong>{String(c.protocolo_externo ?? '—')}</strong></p>
                           <p><span>Abertura externa</span><strong>{formatarData(c.data_abertura_externa)}</strong></p>
@@ -4964,6 +5016,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                   </article>
                 )
               })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </section>
@@ -5037,8 +5092,11 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </details>
             <button type="submit">Registrar demanda</button>
           </form>
-          <p>Demandas abertas: <strong>{chamadosAbertos.length}</strong> • Total de demandas: <strong>{chamados.length}</strong></p>
-          <Tabela linhas={chamados} colunas={['protocolo', 'item_numero', 'tipo', 'titulo', 'prioridade', 'responsavel_lei', 'responsavel_encaminhamento', 'data_registro', 'status']} vazio="Nenhuma demanda registrada." />
+          <div className="demandas-resumo">
+            <p><strong>{chamadosAbertos.length}</strong> demanda(s) aberta(s) • <strong>{chamadosConcluidos.length}</strong> concluída(s)/registro • <strong>{chamados.length}</strong> no total.</p>
+            <p className="muted">A lista completa fica em um lugar só, agrupada por responsável, para não repetir nem divergir.</p>
+            <button type="button" className="btn-gold" onClick={() => setAba('Chamados')}>Ver chamados por responsável</button>
+          </div>
         </section>
       )}
 
