@@ -1249,3 +1249,17 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .table-wrap tr { display: table-row; margin: 0; padding: 0; border: 0; box-shadow: none; }
   .table-wrap td { display: table-cell; width: auto; padding: 6px; }
 }
+
+/* Descrições compactas e pendências acionáveis (21/12/2026). */
+.descricao-compacta { min-width: 0; }
+.descricao-compacta summary { cursor: pointer; line-height: 1.45; overflow-wrap: anywhere; }
+.descricao-compacta p { margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.pendencia-controles { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.pendencia-controles > button { min-height: 44px; }
+@media (max-width: 767px) {
+  .table-wrap td[data-label] { display: grid; grid-template-columns: 104px minmax(0,1fr); gap: 10px; align-items: start; }
+  .table-wrap td[data-label]::before { content: attr(data-label); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); padding-top: 3px; }
+  .table-wrap td[data-label="Descrição"] { grid-template-columns: minmax(0,1fr); }
+  .table-wrap td[data-label="Descrição"]::before { padding-top: 0; }
+  .pendencia-controles > label, .pendencia-controles > button { flex: 1 1 140px; }
+}
