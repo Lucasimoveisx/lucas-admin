@@ -48,6 +48,9 @@ export interface Seguro {
   segurada_nome?: string | null
   status_pagamento?: StatusPagamentoSeguro | string | null
   vencimento_premio?: string | null
+  assistencia_saldo?: number | null
+  assistencia_validade?: string | null
+  assistencia_observacao?: string | null
   created_at: string
 }
 
@@ -66,6 +69,9 @@ export interface SeguroInput {
   segurada_nome?: string
   status_pagamento?: StatusPagamentoSeguro
   vencimento_premio?: string
+  assistencia_saldo?: number | null
+  assistencia_validade?: string
+  assistencia_observacao?: string
 }
 
 export interface EstadoPagamentoSeguro {
@@ -86,7 +92,7 @@ export function estadoPagamentoSeguro(seguro: Partial<Seguro>): EstadoPagamentoS
   let status: StatusPagamentoSeguro
   if (statusBruto === 'nao_pago' || statusBruto === 'pago' || statusBruto === 'a_confirmar') status = statusBruto
   else if (/não pago|nao pago|boleto[^.]*pendente/i.test(observacao)) status = 'nao_pago'
-  else if (/(?:boleto|prêmio|premio)[^.]*pago|pagamento confirmado/i.test(observacao)) status = 'pago'
+  else if (/(?:boleto|prêmio|premio)[^.]*\bpago\b|pagamento confirmado/i.test(observacao)) status = 'pago'
   else status = 'a_confirmar'
 
   let vencimento = String(seguro.vencimento_premio ?? '').slice(0, 10) || null
@@ -173,17 +179,20 @@ function payload(input: SeguroInput): Record<string, unknown> {
     segurada_nome: input.segurada_nome?.trim() || null,
     status_pagamento: input.status_pagamento ?? 'a_confirmar',
     vencimento_premio: input.vencimento_premio || null,
+    assistencia_saldo: input.assistencia_saldo ?? null,
+    assistencia_validade: input.assistencia_validade || null,
+    assistencia_observacao: input.assistencia_observacao?.trim() || null,
   }
 }
 
-const CAMPOS_PAGAMENTO_SEGURO = ['segurada_nome', 'status_pagamento', 'vencimento_premio']
+const CAMPOS_PAGAMENTO_SEGURO = ['segurada_nome', 'status_pagamento', 'vencimento_premio', 'assistencia_saldo', 'assistencia_validade', 'assistencia_observacao']
 function semCamposPagamento(dados: Record<string, unknown>): Record<string, unknown> {
   const copia = { ...dados }
   for (const campo of CAMPOS_PAGAMENTO_SEGURO) delete copia[campo]
   return copia
 }
 function erroColunaPagamento(mensagem: string): boolean {
-  return /segurada_nome|status_pagamento|vencimento_premio|schema cache|column/i.test(mensagem)
+  return /segurada_nome|status_pagamento|vencimento_premio|assistencia_|schema cache|column/i.test(mensagem)
 }
 
 /**
@@ -493,4 +502,33 @@ export function linhasRevisaoApolice(a: ApoliceExtraida): LinhaRevisaoApolice[] 
     linha('Fim da vigência', formatarDataBR(a.fim_vigencia.valor), a.fim_vigencia.fonte),
     linha('Data de renovação', formatarDataBR(a.data_renovacao.valor), a.data_renovacao.fonte),
   ]
+}
+
+
+export interface SaldoAssistenciaSeguro {
+  saldo: number | null
+  validade: string | null
+  observacao: string | null
+  rotulo: string
+}
+
+/** Saldo estruturado; observação antiga só entra se afirmar o saldo. */
+export function saldoAssistenciaSeguro(seguro: Partial<Seguro>): SaldoAssistenciaSeguro {
+  const observacao = String(seguro.observacao ?? '')
+  let saldo = seguro.assistencia_saldo === null || seguro.assistencia_saldo === undefined
+    ? null
+    : Math.max(0, Number(seguro.assistencia_saldo) || 0)
+  if (saldo === null) {
+    const m = observacao.match(/saldo[^0-9]{0,30}(\d+)\s*(?:serviço|servico|assistência|assistencia)/i)
+      ?? observacao.match(/(\d+)\s*serviço de assistência/i)
+    if (m) saldo = Number(m[1])
+  }
+  const validade = String(seguro.assistencia_validade ?? '').slice(0, 10) || null
+  const obs = String(seguro.assistencia_observacao ?? '').trim() || null
+  return {
+    saldo,
+    validade,
+    observacao: obs,
+    rotulo: saldo === null ? 'Saldo de assistência não informado' : `${saldo} serviço(s) de assistência disponível(is)`,
+  }
 }

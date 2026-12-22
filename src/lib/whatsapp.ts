@@ -62,15 +62,15 @@ export function montarMensagemWhatsApp(d: DadosMensagemWhats): string {
       .replaceAll('{{imovel}}', d.imovel)
       .replaceAll('{{valor}}', valor)
       .replaceAll('{{vencimento}}', venc)
-      .replaceAll('{{pix}}', pixTexto || '(Pix ainda não gerado — gere o Pix na aba Boletos & Pix antes de enviar.)')
+      .replaceAll('{{pix}}', pixTexto || '(Pix ainda não gerado — gere o Pix na aba Pix direto antes de enviar.)')
     if (!modelo.includes('{{pix}}') && pixTexto) texto += `\n\n${pixTexto}`
     if (!pixTexto && !modelo.includes('{{pix}}')) {
-      texto += `\n\n(Pix ainda não gerado — gere o Pix na aba Boletos & Pix antes de enviar.)`
+      texto += `\n\n(Pix ainda não gerado — gere o Pix na aba Pix direto antes de enviar.)`
     }
   } else {
     texto = `Olá, ${d.inquilino}! Passando para lembrar do aluguel de ${d.imovel}, no valor de ${valor}, com vencimento em ${venc}.`
     if (pixTexto) texto += `\n\n${pixTexto}`
-    else texto += `\n\n(Pix ainda não gerado — gere o Pix na aba Boletos & Pix antes de enviar.)`
+    else texto += `\n\n(Pix ainda não gerado — gere o Pix na aba Pix direto antes de enviar.)`
   }
   texto += `\n\n${linhasPortal}`
   if (d.assinatura?.trim()) texto += `\n\n${d.assinatura.trim()}`

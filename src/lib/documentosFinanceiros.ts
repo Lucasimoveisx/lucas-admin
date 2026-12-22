@@ -30,6 +30,11 @@ export interface DocumentoFinanceiro {
   caminho: string | null
   nome_arquivo: string | null
   tamanho_bytes: number | null
+  vencimento?: string | null
+  valor_ordinario?: number | null
+  valor_fundo_reserva?: number | null
+  responsavel?: string | null
+  observacao?: string | null
   created_at: string
 }
 
@@ -88,6 +93,11 @@ export async function enviarDocumento(input: {
   descricao: string
   valor: number
   data: string
+  vencimento?: string
+  valor_ordinario?: number | null
+  valor_fundo_reserva?: number | null
+  responsavel?: string
+  observacao?: string
 }): Promise<DocumentoFinanceiro> {
   let caminho: string | null = null
   let nomeArquivo: string | null = null
@@ -103,9 +113,7 @@ export async function enviarDocumento(input: {
     nomeArquivo = input.arquivo.name
     tamanho = input.arquivo.size
   }
-  const { data, error } = await supabase
-    .from('documentos_financeiros')
-    .insert({
+  const payload: Record<string, unknown> = {
       contrato_id: input.contrato_id,
       cobranca_id: input.cobranca_id,
       competencia: input.competencia,
@@ -116,9 +124,17 @@ export async function enviarDocumento(input: {
       caminho,
       nome_arquivo: nomeArquivo,
       tamanho_bytes: tamanho,
-    })
-    .select()
-    .single()
+      vencimento: input.vencimento || null,
+      valor_ordinario: input.valor_ordinario ?? null,
+      valor_fundo_reserva: input.valor_fundo_reserva ?? null,
+      responsavel: input.responsavel || null,
+      observacao: input.observacao?.trim() || null,
+    }
+  let { data, error } = await supabase.from('documentos_financeiros').insert(payload).select().single()
+  if (error && /vencimento|valor_ordinario|valor_fundo_reserva|responsavel|observacao|column|schema cache/i.test(error.message)) {
+    for (const campo of ['vencimento','valor_ordinario','valor_fundo_reserva','responsavel','observacao']) delete payload[campo]
+    ;({ data, error } = await supabase.from('documentos_financeiros').insert(payload).select().single())
+  }
   if (error) {
     // O arquivo subiu mas os metadados não: remove o arquivo para não ficar órfão.
     if (caminho) await supabase.storage.from(BUCKET_DOCUMENTOS_FINANCEIROS).remove([caminho])

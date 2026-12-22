@@ -373,7 +373,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
               'Abra a aba Financeiro e gere as cobranças da competência.',
               `Confira o que entra neste mês: ${partes}.`,
               `Confira o vencimento (dia ${diaVenc}) e o valor de cada item antes de salvar.`,
-              'Depois de gerar, crie o Pix na aba Boletos & Pix.',
+              'Depois de gerar, crie o Pix na aba Pix direto.',
             ],
             aba: 'Financeiro',
           })
@@ -488,7 +488,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
         momento: 'antes',
         detalhes: `${imovel} • ${descricao} • vence ${formatarData(venc)}`,
         passos: [
-          'Gere o Pix da cobrança na aba Boletos & Pix (copia e cola + QR Code).',
+          'Gere o Pix da cobrança na aba Pix direto (copia e cola + QR Code).',
           'Envie a cobrança à inquilina (e-mail ou WhatsApp) ou deixe disponível no Portal do Inquilino.',
           'Confira se ela recebeu com pelo menos 5 dias úteis de antecedência do vencimento.',
         ],
@@ -594,7 +594,9 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
         responsavelTexto,
         `Com: ${destino}`,
         `Status: ${rotuloStatusChamado(chamado)}`,
-        chamado.data_agendamento ? `Agendamento: ${formatarData(String(chamado.data_agendamento).slice(0, 10))}` : '',
+        chamado.data_agendamento ? `Agendamento: ${formatarData(String(chamado.data_agendamento).slice(0, 10))}${chamado.data_agendamento_fim ? ` até ${formatarData(String(chamado.data_agendamento_fim).slice(0, 10))}` : ''}` : '',
+        chamado.prestador_nome || chamado.prestador_identificacao ? `Prestador: ${[chamado.prestador_nome, chamado.prestador_identificacao].filter(Boolean).join(' • ')}` : '',
+        chamado.protocolo_externo ? `Protocolo: ${String(chamado.protocolo_externo)}` : '',
         proximoPasso ? `Próximo passo: ${proximoPasso}` : '',
         chamado.observacao_acompanhamento ? String(chamado.observacao_acompanhamento) : '',
       ].filter(Boolean).join(' • '),
@@ -829,6 +831,9 @@ export function aplicarEstado(
       saida.push(ev)
       continue
     }
+    // Chamado é a fonte única: estado antigo da Agenda (adiado/feito/
+    // ignorado) nunca sobrescreve data/status atuais do chamado.
+    if (ev.categoria === 'chamado') { saida.push(ev); continue }
     const estado = porChave.get(ev.id)
     if (!estado) {
       saida.push(ev)
