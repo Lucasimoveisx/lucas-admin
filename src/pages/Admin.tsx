@@ -3122,12 +3122,23 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         rotulo: e.categoria === 'seguro' ? 'Seguro' : e.categoria === 'cobranca' ? 'Cobrança' : 'Registro', grupo: 'registro' as const,
       })),
     ...documentosFinanceiros
-      .filter((d) => String(d.data ?? '') <= limitePendencias && !(seguros.length > 0 && /seguro|apólice|apolice/i.test(String(d.descricao ?? ''))))
+      .filter((d) => {
+        if (String(d.tipo ?? '') !== 'conta') return false
+        const contrato = contratos.find((c) => Number(c.id) === Number(d.contrato_id))
+        const inicioContrato = String(contrato?.inicio ?? '')
+        const competencia = String(d.competencia ?? '')
+        // Conta anterior ao contrato não é pendência da locação.
+        // Ex.: condomínio competência nov/2026, vencido em 10/12, com
+        // contrato começando em 12/12: fica só como documento histórico.
+        if (inicioContrato && competencia && competencia < inicioContrato.slice(0, 7)) return false
+        return String(d.vencimento ?? d.data ?? '') <= limitePendencias
+          && !(seguros.length > 0 && /seguro|apólice|apolice/i.test(String(d.descricao ?? '')))
+      })
       .map((d) => ({
-        id: `documento:${String(d.id)}`, data: String(d.data ?? hoje),
+        id: `documento:${String(d.id)}`, data: String(d.vencimento ?? d.data ?? hoje),
         titulo: String(d.descricao ?? 'Conta/documento').split(' — ')[0],
         subtitulo: `${formatarReais(Number(d.valor ?? 0))} • ${String(d.competencia ?? '')}`,
-        detalhe: String(d.descricao ?? ''), prioridade: String(d.data) < hoje ? 'alta' as const : 'media' as const,
+        detalhe: String(d.descricao ?? ''), prioridade: String(d.vencimento ?? d.data) < hoje ? 'alta' as const : 'media' as const,
         aba: 'Documentos & Relatórios' as Aba, rotulo: 'Registro', grupo: 'registro' as const,
       })),
     ...consumo
@@ -3152,6 +3163,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const preferenciasPorPendencia = new Map(preferenciasPendencias.map((x) => [String(x.chave), x]))
   const pesoPrioridade = { urgente: 0, alta: 1, media: 2, baixa: 3 }
   const pendenciasDashboard = pendenciasBase
+    .filter((item) => !['resolvida', 'removida'].includes(String(preferenciasPorPendencia.get(item.id)?.status ?? '')))
     .map((item) => {
       const pref = preferenciasPorPendencia.get(item.id)
       const prioridade = pref && ['baixa', 'media', 'alta', 'urgente'].includes(String(pref.prioridade))
@@ -3258,6 +3270,20 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
   function definirPrioridadePendencia(item: (typeof pendenciasDashboard)[number], prioridade: PendenciaDashboard['prioridade']) {
     void salvarPreferenciasPendencias([{ chave: item.id, prioridade, ordem: item.ordem ?? pendenciasDashboard.findIndex((x) => x.id === item.id) }])
+  }
+  async function resolverPendencia(item: (typeof pendenciasDashboard)[number], status: 'resolvida' | 'removida') {
+    setPreferenciasPendencias((atual) => {
+      const mapa = new Map(atual.map((x) => [String(x.chave), x]))
+      mapa.set(item.id, { ...(mapa.get(item.id) ?? {}), chave: item.id, prioridade: item.prioridade, ordem: item.ordem ?? 0, status })
+      return [...mapa.values()]
+    })
+    setPendenciaAberta('')
+    const { error } = await supabase.from('dashboard_pendencias').upsert(
+      [{ chave: item.id, prioridade: item.prioridade, ordem: item.ordem ?? 0, status, updated_at: new Date().toISOString() }],
+      { onConflict: 'chave' },
+    )
+    if (error) setErro('A pendência saiu desta tela, mas não consegui gravar. Aplique a migration 0024 no Supabase.')
+    else setMsg(status === 'resolvida' ? 'Pendência resolvida e removida da lista.' : 'Pendência removida da lista. O documento continua guardado.')
   }
 
   const historicoDoImovel = (imovelId: number) => auditoria
@@ -3770,6 +3796,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                             <button type="button" className="btn-sm" disabled={indice === 0} onClick={() => moverPendencia(indice, -1)}>↑ Mover</button>
                             <button type="button" className="btn-sm" disabled={indice === pendenciasDashboard.length - 1} onClick={() => moverPendencia(indice, 1)}>↓ Mover</button>
                             <button type="button" className="btn-sm btn-gold" onClick={() => setAba(item.aba)}>Abrir detalhes</button>
+                            <button type="button" className="btn-sm" onClick={() => void resolverPendencia(item, 'resolvida')}>Resolver</button>
+                            <button type="button" className="btn-sm btn-danger" onClick={() => void resolverPendencia(item, 'removida')}>Remover da lista</button>
                           </div>
                         </div>
                       )}

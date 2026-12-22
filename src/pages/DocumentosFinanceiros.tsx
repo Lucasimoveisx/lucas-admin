@@ -30,6 +30,18 @@ type Row = Record<string, unknown>
 
 const MES_ATUAL = hojeISO().slice(0, 7)
 
+function DescricaoCompacta({ texto }: { texto: string }) {
+  const limpo = texto.trim()
+  if (limpo.length <= 110) return <>{limpo}</>
+  const resumo = `${limpo.slice(0, 107).trim()}…`
+  return (
+    <details className="descricao-compacta">
+      <summary>{resumo}</summary>
+      <p>{limpo}</p>
+    </details>
+  )
+}
+
 export default function DocumentosFinanceiros() {
   const confirmarAcao = useConfirmacao()
   const [imoveis, setImoveis] = useState<Row[]>([])
@@ -294,14 +306,14 @@ export default function DocumentosFinanceiros() {
             <tbody>
               {documentosFiltrados.map((d) => (
                 <tr key={d.id}>
-                  <td>{rotuloMes(d.competencia)}</td>
-                  <td>{ROTULO_TIPO_DOCUMENTO_FINANCEIRO[d.tipo]}</td>
-                  <td>{d.descricao}</td>
-                  <td>{formatarReais(Number(d.valor))}</td>
-                  <td>{d.vencimento ? formatarData(d.vencimento) : '—'}</td>
-                  <td>{d.valor_ordinario === null || d.valor_ordinario === undefined ? '—' : formatarReais(Number(d.valor_ordinario))}</td>
-                  <td>{formatarData(d.data)}</td>
-                  <td>{d.caminho ? (d.nome_arquivo ?? 'Anexo') : 'Só dados'}</td>
+                  <td data-label="Mês">{rotuloMes(d.competencia)}</td>
+                  <td data-label="Tipo">{ROTULO_TIPO_DOCUMENTO_FINANCEIRO[d.tipo]}</td>
+                  <td data-label="Descrição"><DescricaoCompacta texto={d.descricao} /></td>
+                  <td data-label="Valor">{formatarReais(Number(d.valor))}</td>
+                  <td data-label="Vencimento">{d.vencimento ? formatarData(d.vencimento) : '—'}</td>
+                  <td data-label="Ordinário">{d.valor_ordinario === null || d.valor_ordinario === undefined ? '—' : formatarReais(Number(d.valor_ordinario))}</td>
+                  <td data-label="Data">{formatarData(d.data)}</td>
+                  <td data-label="Arquivo">{d.caminho ? (d.nome_arquivo ?? 'Anexo') : 'Só dados'}</td>
                   <td>
                     <div className="acao-linha">
                       {d.caminho && <button className="btn-sm" onClick={() => void baixarClick(d)}>Baixar</button>}
@@ -386,11 +398,11 @@ export default function DocumentosFinanceiros() {
                 <tbody>
                   {relatorio.documentos.map((d) => (
                     <tr key={d.id}>
-                      <td>{rotuloMes(d.competencia)}</td>
-                      <td>{ROTULO_TIPO_DOCUMENTO_FINANCEIRO[d.tipo]}</td>
-                      <td>{d.descricao}</td>
-                      <td>{formatarReais(Number(d.valor))}</td>
-                      <td>{formatarData(d.data)}</td>
+                      <td data-label="Mês">{rotuloMes(d.competencia)}</td>
+                      <td data-label="Tipo">{ROTULO_TIPO_DOCUMENTO_FINANCEIRO[d.tipo]}</td>
+                      <td data-label="Descrição"><DescricaoCompacta texto={d.descricao} /></td>
+                      <td data-label="Valor">{formatarReais(Number(d.valor))}</td>
+                      <td data-label="Data">{formatarData(d.data)}</td>
                       <td>{d.caminho ? 'Sim' : 'Não'}</td>
                     </tr>
                   ))}
