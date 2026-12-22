@@ -1202,3 +1202,17 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
 .doc-card .muted { font-size: 12.5px; overflow-wrap: anywhere; }
 .doc-card .acao-linha { margin-top: 8px; }
 @media (max-width: 640px) { .pasta-grid { grid-template-columns: 1fr; } }
+
+/* Reforma 21/12/2026: prévia sempre entra na tela com foco visível;
+   formulários novos quebram sem empurrar o celular. */
+.painel-preview { scroll-margin-top: 88px; }
+.painel-preview:focus { outline: 3px solid var(--gold); outline-offset: 3px; }
+.form-grid small.muted { font-weight: 500; line-height: 1.35; }
+.table-wrap { max-width: 100%; }
+@media (max-width: 639px) {
+  .painel-preview { scroll-margin-top: 132px; }
+  .add-actions, .acao-linha { max-width: 100%; }
+  .add-actions > button, .acao-linha > button { flex: 1 1 150px; white-space: normal; }
+  .agenda-evento-data { white-space: normal; }
+  .cobranca-valor { white-space: normal; overflow-wrap: anywhere; }
+}

@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { supabase, type Profile } from './lib/supabase'
-import Login from './pages/Login'
-import Convite from './pages/Convite'
-import Admin from './pages/Admin'
-import Locador from './pages/Locador'
-import Inquilino from './pages/Inquilino'
-import Portal from './pages/Portal'
+const Login = lazy(() => import('./pages/Login'))
+const Convite = lazy(() => import('./pages/Convite'))
+const Admin = lazy(() => import('./pages/Admin'))
+const Locador = lazy(() => import('./pages/Locador'))
+const Inquilino = lazy(() => import('./pages/Inquilino'))
+const Portal = lazy(() => import('./pages/Portal'))
 import { ConfirmacaoProvider } from './components/confirmacao'
 
 export default function App() {
@@ -79,6 +79,7 @@ export default function App() {
   return (
     <ConfirmacaoProvider>
     <BrowserRouter>
+      <Suspense fallback={<p className="pagina-simples">Carregando…</p>}>
       <Routes>
         <Route path="/login" element={<Login onLogin={(p) => { setPerfil(p); setSemPerfil(false) }} />} />
         <Route path="/convite/:codigo" element={<Convite />} />
@@ -108,6 +109,7 @@ export default function App() {
         />
         <Route path="*" element={<p className="pagina-simples">Página não encontrada. <a href="/login">Voltar ao login</a></p>} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
     </ConfirmacaoProvider>
   )
