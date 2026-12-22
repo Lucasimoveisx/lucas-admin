@@ -11,6 +11,7 @@ import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/auditoria'
 import { formatarReais, formatarData, hojeISO } from '../lib/formatar'
 import { ehLocacao, rotuloTipoContrato, tipoContrato } from '../lib/imoveis'
+import { competenciaDoVencimento, ROTULO_METODO_CONDOMINIO, metodoCondominioDe } from '../lib/condominio'
 import {
   listarDocumentos,
   enviarDocumento,
@@ -49,6 +50,11 @@ export default function DocumentosFinanceiros() {
   const [formData, setFormData] = useState(hojeISO())
   const [formCobrancaId, setFormCobrancaId] = useState('')
   const [formArquivo, setFormArquivo] = useState<File | null>(null)
+  const [formVencimento, setFormVencimento] = useState('')
+  const [formValorOrdinario, setFormValorOrdinario] = useState('')
+  const [formValorFundo, setFormValorFundo] = useState('')
+  const [formResponsavel, setFormResponsavel] = useState('a_classificar')
+  const [formObservacao, setFormObservacao] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   // Lista: filtro por contrato e mês.
@@ -119,6 +125,11 @@ export default function DocumentosFinanceiros() {
         descricao: formDescricao,
         valor: formValor,
         data: formData,
+        vencimento: formVencimento,
+        valor_ordinario: formValorOrdinario === '' ? null : Number(formValorOrdinario),
+        valor_fundo_reserva: formValorFundo === '' ? null : Number(formValorFundo),
+        responsavel: formResponsavel,
+        observacao: formObservacao,
       })
       await registrarAuditoria('criar', 'documentos_financeiros', criado.id, `${ROTULO_TIPO_DOCUMENTO_FINANCEIRO[formTipo]} — ${formDescricao.trim()} — ${formatarReais(formValor)} (${formCompetencia})`)
       setMsg(formArquivo ? 'Documento guardado com o arquivo anexo.' : 'Documento guardado (só os dados, sem arquivo). Você pode anexar o arquivo depois, excluindo este e guardando de novo com o arquivo.')
@@ -127,6 +138,7 @@ export default function DocumentosFinanceiros() {
       setFormData(hojeISO())
       setFormCobrancaId('')
       setFormArquivo(null)
+      setFormVencimento(''); setFormValorOrdinario(''); setFormValorFundo(''); setFormResponsavel('a_classificar'); setFormObservacao('')
       setFiltroContratoId(formContratoId)
       setFiltroCompetencia(formCompetencia)
       await carregar()
@@ -195,7 +207,9 @@ export default function DocumentosFinanceiros() {
       {erro && <p className="erro-box">{erro}</p>}
 
       <h3 id="form-documento">Anexar conta ou comprovante</h3>
-      <p className="muted">Preencha os dados e, se quiser, anexe o arquivo (PDF ou foto). Dá para guardar só os dados, sem arquivo — e dá para guardar os dados com o arquivo junto.</p>
+      <p className="muted">Preencha os dados e, se quiser, anexe o arquivo (PDF ou foto). Competência é o mês do gasto; vencimento pode cair no mês seguinte conforme a defasagem do contrato.
+        {formContratoId && (() => { const c = contratos.find((x) => Number(x.id) === Number(formContratoId)); return c ? <> Método deste contrato: <strong>{ROTULO_METODO_CONDOMINIO[metodoCondominioDe(c)]}</strong>.</> : null })()}
+      </p>
       <form onSubmit={(e) => void salvarDocumento(e)} className="form-grid form-premium">
         <label>Contrato
           <select required value={formContratoId} onChange={(e) => { setFormContratoId(e.target.value); setFormCobrancaId('') }}>
@@ -206,6 +220,14 @@ export default function DocumentosFinanceiros() {
         {contratosLocacao.length === 0 && <p className="muted">Ainda não há contrato de locação cadastrado. Cadastre o contrato primeiro, na aba Contratos.</p>}
         <label>Mês (competência)
           <input type="month" required value={formCompetencia} onChange={(e) => setFormCompetencia(e.target.value)} />
+          <small className="muted">Competência é o mês do gasto, não necessariamente o mês do vencimento.</small>
+        </label>
+        <label>Vencimento do boleto
+          <input type="date" value={formVencimento} onChange={(e) => {
+            setFormVencimento(e.target.value)
+            const contrato = contratos.find((c) => Number(c.id) === Number(formContratoId))
+            if (e.target.value && contrato) setFormCompetencia(competenciaDoVencimento(e.target.value, Number(contrato.condominio_defasagem_meses ?? 0)))
+          }} />
         </label>
         <label>Tipo
           <select value={formTipo} onChange={(e) => setFormTipo(e.target.value as TipoDocumentoFinanceiro)}>
@@ -221,6 +243,23 @@ export default function DocumentosFinanceiros() {
         </label>
         <label>Data
           <input type="date" required value={formData} onChange={(e) => setFormData(e.target.value)} />
+        </label>
+        <label>Parcela ordinária (R$)
+          <input type="number" min="0" step="0.01" placeholder="Só condomínio ordinário" value={formValorOrdinario} onChange={(e) => setFormValorOrdinario(e.target.value)} />
+        </label>
+        <label>Fundo de reserva (R$)
+          <input type="number" min="0" step="0.01" placeholder="Responsabilidade do proprietário" value={formValorFundo} onChange={(e) => setFormValorFundo(e.target.value)} />
+        </label>
+        <label>Responsável
+          <select value={formResponsavel} onChange={(e) => setFormResponsavel(e.target.value)}>
+            <option value="a_classificar">A classificar</option>
+            <option value="locador">Proprietário</option>
+            <option value="locatario">Inquilina</option>
+            <option value="compartilhado">Compartilhado / proporcional</option>
+          </select>
+        </label>
+        <label>Observação
+          <input placeholder="Ex.: competência novembro, vencimento dezembro" value={formObservacao} onChange={(e) => setFormObservacao(e.target.value)} />
         </label>
         <label>Vincular a uma cobrança (opcional)
           <select value={formCobrancaId} onChange={(e) => setFormCobrancaId(e.target.value)}>
@@ -251,7 +290,7 @@ export default function DocumentosFinanceiros() {
       ) : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Mês</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Data</th><th>Arquivo</th><th>Ações</th></tr></thead>
+            <thead><tr><th>Mês</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Vencimento</th><th>Ordinário</th><th>Data</th><th>Arquivo</th><th>Ações</th></tr></thead>
             <tbody>
               {documentosFiltrados.map((d) => (
                 <tr key={d.id}>
@@ -259,6 +298,8 @@ export default function DocumentosFinanceiros() {
                   <td>{ROTULO_TIPO_DOCUMENTO_FINANCEIRO[d.tipo]}</td>
                   <td>{d.descricao}</td>
                   <td>{formatarReais(Number(d.valor))}</td>
+                  <td>{d.vencimento ? formatarData(d.vencimento) : '—'}</td>
+                  <td>{d.valor_ordinario === null || d.valor_ordinario === undefined ? '—' : formatarReais(Number(d.valor_ordinario))}</td>
                   <td>{formatarData(d.data)}</td>
                   <td>{d.caminho ? (d.nome_arquivo ?? 'Anexo') : 'Só dados'}</td>
                   <td>
@@ -341,7 +382,7 @@ export default function DocumentosFinanceiros() {
           ) : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Mês</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Data</th><th>Arquivo</th></tr></thead>
+                <thead><tr><th>Mês</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Vencimento</th><th>Ordinário</th><th>Data</th><th>Arquivo</th></tr></thead>
                 <tbody>
                   {relatorio.documentos.map((d) => (
                     <tr key={d.id}>

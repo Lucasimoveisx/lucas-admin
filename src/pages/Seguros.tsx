@@ -21,6 +21,7 @@ import {
   baixarApolice,
   urlVisualizarApolice,
   estadoPagamentoSeguro,
+  saldoAssistenciaSeguro,
   ROTULO_STATUS_PAGAMENTO_SEGURO,
   excluirSeguro,
   erroSeguroAmigavel,
@@ -66,6 +67,9 @@ export default function Seguros() {
   const [formSegurada, setFormSegurada] = useState('')
   const [formStatusPagamento, setFormStatusPagamento] = useState<StatusPagamentoSeguro>('a_confirmar')
   const [formVencimentoPremio, setFormVencimentoPremio] = useState('')
+  const [formAssistenciaSaldo, setFormAssistenciaSaldo] = useState('')
+  const [formAssistenciaValidade, setFormAssistenciaValidade] = useState('')
+  const [formAssistenciaObservacao, setFormAssistenciaObservacao] = useState('')
   const [formAberto, setFormAberto] = useState(false)
   const [formArquivo, setFormArquivo] = useState<File | null>(null)
   const [removerArquivo, setRemoverArquivo] = useState(false)
@@ -191,6 +195,9 @@ export default function Seguros() {
     setFormSegurada('')
     setFormStatusPagamento('a_confirmar')
     setFormVencimentoPremio('')
+    setFormAssistenciaSaldo('')
+    setFormAssistenciaValidade('')
+    setFormAssistenciaObservacao('')
     setFormArquivo(null)
     setRemoverArquivo(false)
     setLeitura(null)
@@ -272,6 +279,9 @@ export default function Seguros() {
       segurada_nome: formSegurada,
       status_pagamento: formStatusPagamento,
       vencimento_premio: formVencimentoPremio,
+      assistencia_saldo: formAssistenciaSaldo === '' ? null : Math.max(0, Number(formAssistenciaSaldo) || 0),
+      assistencia_validade: formAssistenciaValidade,
+      assistencia_observacao: formAssistenciaObservacao,
     }
   }
 
@@ -319,6 +329,10 @@ export default function Seguros() {
     setFormSegurada(pagamento.segurada ?? '')
     setFormStatusPagamento(pagamento.status)
     setFormVencimentoPremio(pagamento.vencimento ?? '')
+    const assistencia = saldoAssistenciaSeguro(s)
+    setFormAssistenciaSaldo(assistencia.saldo === null ? '' : String(assistencia.saldo))
+    setFormAssistenciaValidade(assistencia.validade ?? '')
+    setFormAssistenciaObservacao(assistencia.observacao ?? '')
     setFormAberto(true)
     setFormArquivo(null)
     setRemoverArquivo(false)
@@ -421,6 +435,7 @@ export default function Seguros() {
                   <div><dt>Renovação</dt><dd>{s.data_renovacao ? `${formatarData(s.data_renovacao)} (${textoDias(s)})` : '—'}</dd></div>
                   <div><dt>Tipo / cobertura</dt><dd>{ROTULO_TIPO_SEGURO[s.tipo]}{s.cobertura ? ` • ${s.cobertura}` : ''}</dd></div>
                   <div><dt>Documento</dt><dd>{s.arquivo ? (s.nome_arquivo ?? 'PDF anexo') : 'PDF ainda não anexado'}</dd></div>
+                  <div><dt>Assistência</dt><dd>{saldoAssistenciaSeguro(s).rotulo}{saldoAssistenciaSeguro(s).validade ? ` • até ${formatarData(saldoAssistenciaSeguro(s).validade)}` : ''}{saldoAssistenciaSeguro(s).observacao ? ` • ${saldoAssistenciaSeguro(s).observacao}` : ''}</dd></div>
                 </dl>
                 {s.observacao && <p className="seguro-observacao">{s.observacao}</p>}
                 <div className="acao-linha seguro-acoes">
@@ -514,6 +529,15 @@ export default function Seguros() {
         </label>
         <label>Vencimento do boleto
           <input type="date" value={formVencimentoPremio} onChange={(e) => setFormVencimentoPremio(e.target.value)} />
+        </label>
+        <label>Saldo de assistência (serviços)
+          <input type="number" min="0" step="1" placeholder="Ex.: 1" value={formAssistenciaSaldo} onChange={(e) => setFormAssistenciaSaldo(e.target.value)} />
+        </label>
+        <label>Validade do saldo
+          <input type="date" value={formAssistenciaValidade} onChange={(e) => setFormAssistenciaValidade(e.target.value)} />
+        </label>
+        <label>Observação da assistência
+          <input placeholder="Ex.: agrupar itens na mesma ordem" value={formAssistenciaObservacao} onChange={(e) => setFormAssistenciaObservacao(e.target.value)} />
         </label>
         <label>Observação (opcional)
           <input placeholder="Ex.: seguro exigido pelo contrato de locação" value={formObservacao} onChange={(e) => setFormObservacao(e.target.value)} />

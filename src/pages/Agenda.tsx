@@ -119,7 +119,7 @@ export default function Agenda(props: AgendaProps) {
   }, [filtrados])
 
   const deHoje = filtrados.filter((ev) => ev.data === hoje)
-  const atrasadas = filtrados.filter((ev) => ev.data < hoje)
+  const atrasadas = filtrados.filter((ev) => ev.data < hoje && ev.categoria !== 'chamado')
   const proximos7 = filtrados.filter((ev) => ev.data > hoje && ev.data <= somarDias(hoje, 7))
   const doDiaSelecionado = porData.get(diaSelecionado) ?? []
 
@@ -325,6 +325,8 @@ export default function Agenda(props: AgendaProps) {
                   <button type="button" className="btn-sm" onClick={() => editarTarefa(tarefa)}>Editar</button>
                   <button type="button" className="btn-sm btn-danger" onClick={() => void excluirTarefa(Number(tarefa.id), String(tarefa.titulo))}>Excluir</button>
                 </>
+              ) : ev.categoria === 'chamado' ? (
+                <span className="muted">Atualize data e status na aba Chamados; a Agenda acompanha automaticamente.</span>
               ) : (
                 <>
                   <button type="button" className="btn-sm btn-gold" disabled={!agendaPronta} onClick={() => void marcarEstado(ev.id, 'feito')}>Marcar como feito</button>
@@ -333,7 +335,7 @@ export default function Agenda(props: AgendaProps) {
               )}
               {ev.aba && <button type="button" className="btn-sm" onClick={() => onIrParaAba(ev.aba!)}>Abrir em {ev.aba}</button>}
             </div>
-            {adiando?.id === ev.id ? (
+            {ev.categoria === 'chamado' ? null : adiando?.id === ev.id ? (
               <p className="acao-linha mt-8">
                 <label>Nova data <input type="date" value={adiando.data} onChange={(e) => setAdiando({ id: ev.id, data: e.target.value })} /></label>
                 <button

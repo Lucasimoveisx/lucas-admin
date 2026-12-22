@@ -1,5 +1,5 @@
 import { useConfirmacao } from '../components/confirmacao'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
 import { supabase, type Profile } from '../lib/supabase'
 import StatusBadge from '../components/StatusBadge'
 import { gerarPixCopiaCola, normalizarChavePix, type TipoChavePix } from '../lib/pix'
@@ -58,10 +58,10 @@ import {
   type TipoAnexo,
 } from '../lib/anexos'
 import Agenda from './Agenda'
-import DocumentosFinanceiros from './DocumentosFinanceiros'
-import Notificacoes from './Notificacoes'
-import AgendaContatos from './AgendaContatos'
-import Seguros from './Seguros'
+const DocumentosFinanceiros = lazy(() => import('./DocumentosFinanceiros'))
+const Notificacoes = lazy(() => import('./Notificacoes'))
+const AgendaContatos = lazy(() => import('./AgendaContatos'))
+const Seguros = lazy(() => import('./Seguros'))
 import {
   STATUS_ACOMPANHAMENTO,
   DESTINOS_ACOMPANHAMENTO as DESTINOS_BASE,
@@ -76,6 +76,8 @@ import {
   grupoResponsavelChamado,
 } from '../lib/chamados'
 import { estadoPagamentoSeguro, urlVisualizarApolice, baixarApolice, type Seguro } from '../lib/seguros'
+import { resumoCaucao } from '../lib/caucao'
+import { ROTULO_METODO_CONDOMINIO, metodoCondominioDe, type MetodoCondominio } from '../lib/condominio'
 import { contarNaoLidas } from '../lib/notificacoes'
 import {
   gerarEventosAutomaticos,
@@ -85,7 +87,7 @@ import {
 } from '../lib/agenda'
 
 type Row = Record<string, unknown>
-const ABAS = ['Visão Geral', 'Agenda', 'Clientes', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Laudos de vistoria', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Boletos & Pix', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria', 'Seguros'] as const
+const ABAS = ['Visão Geral', 'Agenda', 'Clientes', 'Imóveis', 'Contatos', 'Contratos', 'Anexos', 'Laudos de vistoria', 'Financeiro', 'Documentos & Relatórios', 'Chamados', 'Notificações', 'Demandas', 'Pix direto', 'Consumo', 'Lembretes', 'Backup & Segurança', 'Gerenciador de acessos', 'Auditoria', 'Seguros'] as const
 
 // Abas de uso diário (primeira linha da navegação); as demais caem na
 // segunda linha sozinhas — uma aba nova não precisa de ajuste aqui.
@@ -94,7 +96,7 @@ const ABAS_PRIMARIAS: (typeof ABAS)[number][] = ['Visão Geral', 'Agenda', 'Clie
 // Rótulo curto das abas no celular (<640px): só a primeira palavra.
 const ROTULO_CURTO: Record<string, string> = {
   'Visão Geral': 'Visão',
-  'Boletos & Pix': 'Boletos',
+  'Pix direto': 'Pix',
   'Backup & Segurança': 'Backup',
   'Gerenciador de acessos': 'Acessos',
   'Documentos & Relatórios': 'Documentos',
@@ -110,7 +112,7 @@ const SLUG_ABA: Record<Aba, string> = {
   'Visão Geral': 'visao-geral', Agenda: 'agenda', Clientes: 'clientes', Imóveis: 'imoveis',
   Contatos: 'contatos', Contratos: 'contratos', Anexos: 'anexos', 'Laudos de vistoria': 'laudos',
   Financeiro: 'financeiro', 'Documentos & Relatórios': 'documentos', Chamados: 'chamados',
-  Notificações: 'notificacoes', Demandas: 'demandas', 'Boletos & Pix': 'boletos-pix',
+  Notificações: 'notificacoes', Demandas: 'demandas', 'Pix direto': 'boletos-pix',
   Consumo: 'consumo', Lembretes: 'lembretes', 'Backup & Segurança': 'backup',
   'Gerenciador de acessos': 'acessos', Auditoria: 'auditoria', Seguros: 'seguros',
 }
@@ -142,7 +144,7 @@ const SETORES: { titulo: string; itens: { aba: Aba; titulo: string; descricao: s
     titulo: 'Financeiro',
     itens: [
       { aba: 'Financeiro', titulo: 'Financeiro', descricao: 'Cobranças, baixas e demonstrativos', cor: 3, icone: 'M4 7h16v12H4zM4 7a2 2 0 0 1 2-2h12v4M16 14h.01' },
-      { aba: 'Boletos & Pix', titulo: 'Boletos & Pix', descricao: 'Pix, QR Code e envios', cor: 1, icone: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 14v.01M14 20h.01M20 20v.01' },
+      { aba: 'Pix direto', titulo: 'Pix direto', descricao: 'Pix, QR Code e envios', cor: 1, icone: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 14v.01M14 20h.01M20 20v.01' },
       { aba: 'Documentos & Relatórios', titulo: 'Documentos', descricao: 'Contas, comprovantes e relatórios', cor: 6, icone: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
       { aba: 'Seguros', titulo: 'Seguros', descricao: 'Apólices e renovações', cor: 2, icone: 'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4' },
     ],
@@ -520,6 +522,8 @@ interface NovoContrato {
   taxa_admin_pct: number
   taxa_a_partir_do_aluguel: number
   lembretes_ativos: boolean
+  condominio_defasagem_meses: number
+  condominio_metodo: MetodoCondominio
   observacao: string
 }
 
@@ -527,7 +531,7 @@ const CONTRATO_VAZIO: NovoContrato = {
   imovel_id: '', tipo: 'locacao', ativo: false, inquilino_nome: '', inquilino_email: '', inquilino_contato: '',
   locador_nome: '', inicio: '', fim: '', dia_vencimento: 12, aluguel: 0,
   indice: 'ipca', garantia: 'caucao', caucao_valor: 0, taxa_admin_pct: 10,
-  taxa_a_partir_do_aluguel: 2, lembretes_ativos: false, observacao: '',
+  taxa_a_partir_do_aluguel: 2, lembretes_ativos: false, condominio_defasagem_meses: 0, condominio_metodo: 'ciclo_proporcional', observacao: '',
 }
 
 // Rascunho do contrato: só o que foi digitado e ainda não salvo, guardado
@@ -882,7 +886,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       indice: String(c.indice ?? 'ipca'), garantia: String(c.garantia ?? 'caucao'),
       caucao_valor: Number(c.caucao_valor ?? 0), taxa_admin_pct: Number(c.taxa_admin_pct ?? 10),
       taxa_a_partir_do_aluguel: Number(c.taxa_a_partir_do_aluguel ?? 2),
-      lembretes_ativos: Boolean(c.lembretes_ativos), observacao: String(c.observacao ?? ''),
+      lembretes_ativos: Boolean(c.lembretes_ativos), condominio_defasagem_meses: Number(c.condominio_defasagem_meses ?? 0), condominio_metodo: metodoCondominioDe(c), observacao: String(c.observacao ?? ''),
     })
     document.getElementById('form-contrato')?.scrollIntoView({ behavior: 'smooth' })
   }
@@ -936,14 +940,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       taxa_admin_pct: c.taxa_admin_pct,
       taxa_a_partir_do_aluguel: c.taxa_a_partir_do_aluguel,
       codigo_portal: codigo,
-      lembretes_ativos: c.lembretes_ativos,
+      lembretes_ativos: c.lembretes_ativos, condominio_defasagem_meses: c.condominio_defasagem_meses, condominio_metodo: c.condominio_metodo,
       observacao: c.observacao.trim() || null,
       status: statusNovo,
     }
     // O banco pode ainda não ter a coluna tipo (migration 0008): se ele
     // recusar a coluna, tenta de novo sem ela e avisa — nunca trava.
     let semTipo = false
-    for (let tentativa = 0; tentativa < 2; tentativa++) {
+    for (let tentativa = 0; tentativa < 4; tentativa++) {
       const { data: criado, error } = await supabase.from('contratos').insert(payload).select('id').single()
       if (!error) {
         const resultado = { id: Number((criado as { id?: number } | null)?.id), codigo }
@@ -955,8 +959,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       if (error.code === '23505' || /duplicate key/i.test(error.message)) {
         return 'O código do portal colidiu com outro contrato. Tente salvar de novo.'
       }
-      if (colunaInexistente(error) === 'tipo' && 'tipo' in payload) {
-        delete payload.tipo
+      const coluna = colunaInexistente(error)
+      if (coluna && coluna in payload && ['tipo','condominio_defasagem_meses','condominio_metodo'].includes(coluna)) {
+        delete payload[coluna]
         semTipo = true
         continue
       }
@@ -992,16 +997,22 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         codigo = await gerarCodigoPortalUnico()
         if (!codigo) return setErro('Não consegui gerar o código do portal. Tente de novo.')
       }
-      const { error } = await supabase.from('contratos').update({
+      const payloadEdicao: Record<string, unknown> = {
         imovel_id: Number(c.imovel_id), tipo: c.tipo,
         inquilino_nome: c.inquilino_nome.trim(), inquilino_email: c.inquilino_email.trim() || null,
         inquilino_contato: c.inquilino_contato.trim() || null, locador_nome: c.locador_nome.trim(),
         inicio: c.inicio, fim: c.fim, dia_vencimento: c.dia_vencimento, aluguel: c.aluguel,
         indice: c.indice, garantia: c.garantia, caucao_valor: c.caucao_valor,
         taxa_admin_pct: c.taxa_admin_pct, taxa_a_partir_do_aluguel: c.taxa_a_partir_do_aluguel,
-        lembretes_ativos: c.lembretes_ativos, observacao: c.observacao.trim() || null,
+        lembretes_ativos: c.lembretes_ativos, condominio_defasagem_meses: c.condominio_defasagem_meses, condominio_metodo: c.condominio_metodo, observacao: c.observacao.trim() || null,
         status: statusFinal, codigo_portal: codigo,
-      }).eq('id', editandoContratoId)
+      }
+      let { error } = await supabase.from('contratos').update(payloadEdicao).eq('id', editandoContratoId)
+      if (error && /condominio_defasagem_meses|condominio_metodo|column|schema cache/i.test(error.message)) {
+        delete payloadEdicao.condominio_defasagem_meses
+        delete payloadEdicao.condominio_metodo
+        ;({ error } = await supabase.from('contratos').update(payloadEdicao).eq('id', editandoContratoId))
+      }
       if (error) return setErro(erroAmigavel(error, 'Não consegui salvar as alterações do contrato.'))
       if (c.tipo === 'locacao' && statusFinal === 'ativo') {
         await supabase.from('imoveis').update({ status: 'alugado' }).eq('id', Number(c.imovel_id))
@@ -1534,7 +1545,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     carregar()
   }
 
-  // --- Gerar Pix: chave validada/normalizada; boleto segue simulado ---
+  // --- Gerar Pix direto ao proprietário; não existe boleto bancário ---
   const [pixForm, setPixForm] = useState({ cobranca_id: '', conta_id: '', beneficiario: '', cidade: 'Jundiai', chave: '', tipo: 'cpf' as TipoChavePix, valor: 0 })
   function escolherCobrancaPix(id: string) {
     const cob = cobrancas.find((c) => String(c.id) === id)
@@ -1567,7 +1578,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         descricao: cobPix ? String(cobPix.descricao) : null,
         valor: pixForm.valor,
         vencimento: hojeISO(), chave_pix: chave, tipo_chave_pix: pixForm.tipo,
-        cidade: pixForm.cidade, pix_copia_cola: codigo, linha_digitavel_simulada: 'BOLETO SIMULADO — NÃO COMPENSA EM BANCO',
+        cidade: pixForm.cidade, pix_copia_cola: codigo, linha_digitavel_simulada: null,
       })
       if (error) throw new Error(error.message)
       setQr(await qrCodePix(codigo))
@@ -1718,7 +1729,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
 
   // --- Demandas / chamados: registro com protocolo e classificação ---
-  const [novaDemanda, setNovaDemanda] = useState({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
+  const [novaDemanda, setNovaDemanda] = useState({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', data_agendamento_fim: '', prestador_nome: '', prestador_identificacao: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
   async function registrarDemanda(e: React.FormEvent) {
     e.preventDefault()
     limparMensagens()
@@ -1764,7 +1775,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     if (error) return setErro(erroAmigavel(error, 'Não consegui registrar a demanda.'))
     await registrarAuditoria('criar', 'chamados', (criado as { id?: number } | null)?.id, `${protocolo} — ${novaDemanda.titulo.trim()}`)
     setMsg(`Demanda registrada! Protocolo ${protocolo}.${novaDemanda.responsavel_lei ? '' : ' Classifique de quem é a responsabilidade (locador ou inquilino) na aba Chamados.'}`)
-    setNovaDemanda({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
+    setNovaDemanda({ contrato_id: '', tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', data_agendamento_fim: '', prestador_nome: '', prestador_identificacao: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
     carregar()
   }
 
@@ -1775,7 +1786,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [respostaResponsavel, setRespostaResponsavel] = useState('')
   const respostaRef = useRef<HTMLTextAreaElement | null>(null)
   const [acompanhando, setAcompanhando] = useState<Row | null>(null)
-  const [acompForm, setAcompForm] = useState({ responsavel_lei: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
+  const [acompForm, setAcompForm] = useState({ responsavel_lei: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', data_agendamento_fim: '', prestador_nome: '', prestador_identificacao: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
   const [atualizacaoTexto, setAtualizacaoTexto] = useState('')
   const [atualizacaoData, setAtualizacaoData] = useState('')
   const acompRef = useRef<HTMLDivElement | null>(null)
@@ -1797,7 +1808,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       responsavel_lei: String(c.responsavel_lei ?? ''),
       destino_acompanhamento: String(c.destino_acompanhamento ?? ''), data_direcionamento: String(c.data_direcionamento ?? '').slice(0, 10),
       protocolo_externo: String(c.protocolo_externo ?? ''), data_abertura_externa: String(c.data_abertura_externa ?? '').slice(0, 10),
-      data_agendamento: local(c.data_agendamento), contato_responsavel: String(c.contato_responsavel ?? ''),
+      data_agendamento: local(c.data_agendamento), data_agendamento_fim: local(c.data_agendamento_fim), prestador_nome: String(c.prestador_nome ?? ''), prestador_identificacao: String(c.prestador_identificacao ?? ''), contato_responsavel: String(c.contato_responsavel ?? ''),
       observacao_acompanhamento: String(c.observacao_acompanhamento ?? ''), status_acompanhamento: statusAcompanhamentoDe(c),
       proximo_passo: String(c.proximo_passo ?? ''), data_proximo_passo: String(c.data_proximo_passo ?? '').slice(0, 10),
     })
@@ -1827,6 +1838,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   }
   async function salvarAcompanhamento(e: React.FormEvent) {
     e.preventDefault(); if (!acompanhando) return; limparMensagens()
+    if (acompForm.data_agendamento && acompForm.data_agendamento_fim && acompForm.data_agendamento_fim < acompForm.data_agendamento) {
+      return setErro('O fim da janela precisa ser depois do início do agendamento.')
+    }
     const payload: Record<string, unknown> = {
       responsavel_lei: acompForm.responsavel_lei || null,
       destino_acompanhamento: acompForm.destino_acompanhamento || null,
@@ -1834,6 +1848,9 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       protocolo_externo: acompForm.protocolo_externo.trim() || null,
       data_abertura_externa: acompForm.data_abertura_externa || null,
       data_agendamento: acompForm.data_agendamento ? new Date(acompForm.data_agendamento).toISOString() : null,
+      data_agendamento_fim: acompForm.data_agendamento_fim ? new Date(acompForm.data_agendamento_fim).toISOString() : null,
+      prestador_nome: acompForm.prestador_nome.trim() || null,
+      prestador_identificacao: acompForm.prestador_identificacao.trim() || null,
       contato_responsavel: acompForm.contato_responsavel.trim() || null,
       observacao_acompanhamento: acompForm.observacao_acompanhamento.trim() || null,
       status_acompanhamento: acompForm.status_acompanhamento,
@@ -1842,14 +1859,23 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
       data_proximo_passo: acompForm.data_proximo_passo || null,
       updated_at: new Date().toISOString(),
     }
-    const { error } = await supabase.from('chamados').update(payload).eq('id', Number(acompanhando.id))
-    if (error) return setErro(/column|schema cache/i.test(error.message) ? 'Rode a migration 0019 no Supabase para salvar protocolo, agendamento e acompanhamento.' : /check constraint/i.test(error.message) ? 'Rode a migration 0020 no Supabase para aceitar o status “Em andamento”.' : erroAmigavel(error, 'Não consegui salvar o acompanhamento.'))
+    let { error } = await supabase.from('chamados').update(payload).eq('id', Number(acompanhando.id))
+    if (error && /data_agendamento_fim|prestador_nome|prestador_identificacao/i.test(error.message)) {
+      const semNovos = { ...payload }
+      delete semNovos.data_agendamento_fim
+      delete semNovos.prestador_nome
+      delete semNovos.prestador_identificacao
+      ;({ error } = await supabase.from('chamados').update(semNovos).eq('id', Number(acompanhando.id)))
+      if (!error) setErro('Acompanhamento salvo sem janela/prestador estruturados — aplique a migration 0023 para guardar esses campos.')
+    }
+    if (error) return setErro(/column|schema cache/i.test(error.message) ? 'Rode as migrations 0019 e 0023 no Supabase para salvar protocolo, janela, prestador e acompanhamento.' : /check constraint/i.test(error.message) ? 'Rode as migrations 0020 e 0023 no Supabase para aceitar o status “Em andamento” e a janela.' : erroAmigavel(error, 'Não consegui salvar o acompanhamento.'))
     const destino = DESTINOS_ACOMPANHAMENTO.find((d) => d.valor === acompForm.destino_acompanhamento)?.rotulo
     const partes = [`Status: ${ROTULO_STATUS[acompForm.status_acompanhamento] ?? acompForm.status_acompanhamento}`]
     if (acompForm.responsavel_lei !== String(acompanhando.responsavel_lei ?? '')) partes.push(`Responsabilidade: ${acompForm.responsavel_lei === 'locador' ? 'locador' : acompForm.responsavel_lei === 'locatario' ? 'inquilino(a)' : 'a classificar'}`)
     if (destino && acompForm.destino_acompanhamento) partes.push(`Direcionado para ${destino}${acompForm.data_direcionamento ? ` em ${formatarData(acompForm.data_direcionamento)}` : ''}`)
     if (acompForm.protocolo_externo.trim()) partes.push(`Protocolo externo ${acompForm.protocolo_externo.trim()}${acompForm.data_abertura_externa ? `, aberto em ${formatarData(acompForm.data_abertura_externa)}` : ''}`)
-    if (acompForm.data_agendamento) partes.push(`Serviço agendado para ${formatarDataHora(new Date(acompForm.data_agendamento).toISOString())}`)
+    if (acompForm.data_agendamento) partes.push(`Serviço agendado para ${formatarDataHora(new Date(acompForm.data_agendamento).toISOString())}${acompForm.data_agendamento_fim ? ` até ${formatarDataHora(new Date(acompForm.data_agendamento_fim).toISOString())}` : ''}`)
+    if (acompForm.prestador_nome.trim() || acompForm.prestador_identificacao.trim()) partes.push(`Prestador: ${[acompForm.prestador_nome.trim(), acompForm.prestador_identificacao.trim()].filter(Boolean).join(' • ')}`)
     if (atualizacaoTexto.trim()) partes.push(atualizacaoTexto.trim())
     const erroTimeline = await registrarTimeline(Number(acompanhando.id), partes.join('. '), acompForm.status_acompanhamento, 'acompanhamento', atualizacaoData)
     if (erroTimeline) return setErro(erroAmigavel(erroTimeline, 'Acompanhamento salvo, mas não consegui registrar na linha do tempo.'))
@@ -2508,7 +2534,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   // A prévia abre abaixo da tabela: no celular ela ficava fora da tela e
   // parecia que o botão "Ver como inquilina" não tinha feito nada.
   useEffect(() => {
-    if (previewContrato) previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (previewContrato) { previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); previewRef.current?.focus({ preventScroll: true }) }
   }, [previewContrato])
 
   async function abrirPreview(c: Row) {
@@ -2560,7 +2586,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const [previewLocadorCarregando, setPreviewLocadorCarregando] = useState(false)
   const previewLocadorRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
-    if (previewLocadorContrato) previewLocadorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (previewLocadorContrato) { previewLocadorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); previewLocadorRef.current?.focus({ preventScroll: true }) }
   }, [previewLocadorContrato])
 
   async function abrirPreviewLocador(c: Row) {
@@ -3031,11 +3057,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
   const categoriasAgendaDesligadas = (agendaConfig?.categorias_desligadas as string[] | null) ?? []
   const eventosAgendaPendentes = filtrarCategorias(eventosAgendaAposEstado, categoriasAgendaDesligadas)
   const agendaHoje = eventosAgendaPendentes.filter((e) => e.data === hoje).length
-  const agendaAtrasadas = eventosAgendaPendentes.filter((e) => e.data < hoje).length
   const agendaAtrasadasSemChamados = eventosAgendaPendentes.filter((e) => e.data < hoje && e.categoria !== 'chamado').length
   // Contador nas abas (só aparece quando há algo pendente).
   const contagemAbas: Record<string, number> = {
-    Agenda: agendaAtrasadas,
+    Agenda: agendaAtrasadasSemChamados,
     Financeiro: cobrancasPendentes.length,
     Chamados: chamadosAbertos.length,
     'Notificações': naoLidas,
@@ -3363,7 +3388,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
     setAba('Financeiro'); irParaFormulario('form-cobranca-avulsa', 'valor')
   }
   function abrirNovoChamado(contratoId = '') {
-    setNovaDemanda({ contrato_id: contratoId, tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
+    setNovaDemanda({ contrato_id: contratoId, tipo: 'manutencao', titulo: '', descricao: '', prioridade: 'media', responsavel_lei: '', responsavel_encaminhamento: '', destino_acompanhamento: '', data_direcionamento: '', protocolo_externo: '', data_abertura_externa: '', data_agendamento: '', data_agendamento_fim: '', prestador_nome: '', prestador_identificacao: '', contato_responsavel: '', observacao_acompanhamento: '', status_acompanhamento: 'registrado', proximo_passo: '', data_proximo_passo: '' })
     setAba('Demandas'); irParaFormulario('form-demanda')
   }
   function abrirNovoDocumento(contrato?: Row) {
@@ -3794,7 +3819,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <p className="proximo-passo">Próximo passo: gere as cobranças do mês na aba Financeiro.</p>
           )}
           {cobrancas.some((c) => c.status === 'pendente') && (
-            <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Boletos & Pix e envie à inquilina.</p>
+            <p className="proximo-passo">Próximo passo: gere o Pix da cobrança na aba Pix direto e envie à inquilina.</p>
           )}
           <button type="button" className="dashboard-recolher" aria-expanded={resumoExpandido} onClick={() => setResumoExpandido((v) => !v)}>Resumo, atalhos e indicadores {resumoExpandido ? '▴' : '▾'}</button>
           {resumoExpandido && (<>
@@ -3810,7 +3835,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
               <p className="muted">O que pede sua atenção agora, sem inventar número: tudo vem da agenda e dos chamados reais.</p>
               <div className="tarefa-grid">
                 <button type="button" className="tarefa-box tarefa-hoje" onClick={() => setAba('Agenda')}><strong>{agendaHoje}</strong><span>Hoje</span></button>
-                <button type="button" className="tarefa-box tarefa-atraso" onClick={() => setAba('Agenda')}><strong>{agendaAtrasadas}</strong><span>Atrasadas</span></button>
+                <button type="button" className="tarefa-box tarefa-atraso" onClick={() => setAba('Agenda')}><strong>{agendaAtrasadasSemChamados}</strong><span>Atrasadas</span></button>
                 <button type="button" className="tarefa-box tarefa-chamado" onClick={() => setAba('Chamados')}><strong>{chamadosAbertos.length}</strong><span>Chamados abertos</span></button>
               </div>
               <p className="mt-12"><button type="button" className="btn-sm btn-gold" onClick={() => setAba('Agenda')}>Abrir agenda</button></p>
@@ -3864,7 +3889,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <div className="mini-stat"><p className="mini-value">{chamadosAbertos.length}</p><p className="mini-label">Chamados abertos</p></div>
             <div className="mini-stat"><p className="mini-value">{consumoPendente.length}</p><p className="mini-label">Contas de consumo pendentes</p></div>
             <div className="mini-stat"><p className="mini-value">{cobrancas.filter((c) => c.status === 'pendente').length}</p><p className="mini-label">Cobranças pendentes</p></div>
-            <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Boletos / Pix ativos</p></div>
+            <div className="mini-stat"><p className="mini-value">{boletos.filter((b) => b.status === 'ativo').length}</p><p className="mini-label">Pix ativos</p></div>
           </div>
           {grafico.length > 0 && (
             <section className="accounting-card">
@@ -3924,7 +3949,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <section className="card hoje-card">
               <p className="rail-data">Hoje • {formatarData(hoje)}</p>
               <h3>Agenda e próximos passos</h3>
-              <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadas} atrasado(s)</p>
+              <p>{agendaHoje} compromisso(s) hoje • {agendaAtrasadasSemChamados} atrasado(s) sem contar chamados agendados/em andamento</p>
               {proximosEventos.length === 0 ? <p className="muted">Nenhum próximo compromisso pendente.</p> : (
                 <ul className="rail-lista">
                   {proximosEventos.map((e) => (
@@ -4121,16 +4146,14 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                 <p className="muted">Nenhum contrato de locação com caução nesta pasta.</p>
               ) : clienteDetalhe.contratos.filter((c) => ehLocacao(c) && (Number(c.caucao_valor ?? 0) > 0 || clienteDetalhe.caucao.some((x) => Number(x.contrato_id) === Number(c.id)))).map((contrato) => {
                 const parcelas = clienteDetalhe.caucao.filter((x) => Number(x.contrato_id) === Number(contrato.id))
-                const total = Number(contrato.caucao_valor ?? 0)
-                const depositado = parcelas.filter((x) => String(x.status) === 'depositada').reduce((soma, x) => soma + Number(x.valor ?? 0), 0)
-                const falta = Math.max(0, total - depositado)
+                const { total, depositado, falta, excedente } = resumoCaucao(contrato, parcelas)
                 return (
                   <div key={`caucao-${String(contrato.id)}`} className="caucao-bloco">
                     <p><strong>Contrato {String(contrato.id)} — {String(contrato.inquilino_nome)}</strong></p>
                     <div className="caucao-resumo">
                       <span>Total <strong>{formatarReais(total)}</strong></span>
                       <span>Depositado <strong>{formatarReais(depositado)}</strong></span>
-                      <span>Falta <strong>{formatarReais(falta)}</strong></span>
+                      <span>Falta <strong>{formatarReais(falta)}</strong></span>{excedente > 0 && <span>Excedente <strong>{formatarReais(excedente)}</strong></span>}
                     </div>
                     {parcelas.length === 0 ? <p className="muted">Nenhuma parcela registrada ainda. Adicione os depósitos com data e comprovante.</p> : (
                       <ul className="section-list">
@@ -4335,7 +4358,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
-      {aba === 'Contatos' && <AgendaContatos />}
+      {aba === 'Contatos' && <Suspense fallback={<p className="carregando">Carregando…</p>}><AgendaContatos /></Suspense>}
 
       {aba === 'Contratos' && (
         <section>
@@ -4367,7 +4390,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             )}
           />
           {previewContrato && (
-            <div className="painel painel-preview" ref={previewRef}>
+            <div className="painel painel-preview" ref={previewRef} tabIndex={-1}>
               <h3>Pré-visualização do Portal — {String(previewContrato.inquilino_nome)}</h3>
               <p className="aviso">É assim que a inquilina vê o Portal. Somente leitura: aqui você NÃO paga, NÃO abre chamado e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewCarregando && <p className="carregando">Carregando a visão da inquilina…</p>}
@@ -4385,7 +4408,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                           <code>{String(b.pix_copia_cola)}</code>
                           <p><button onClick={() => void mostrarQrPreview(b)}>Mostrar QR Code</button></p>
                           {previewQr[b.id] && <img className="qr-img" src={previewQr[b.id]} alt="QR Code Pix" />}
-                          <p className="aviso">Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+                          <p className="aviso">Pagamento somente pelo Pix direto ao proprietário.</p>
                         </div>
                       ))}
                     </div>
@@ -4402,7 +4425,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             </div>
           )}
           {previewLocadorContrato && (
-            <div className="painel painel-preview" ref={previewLocadorRef}>
+            <div className="painel painel-preview" ref={previewLocadorRef} tabIndex={-1}>
               <h3>Pré-visualização da área do proprietário — {String(previewLocadorContrato.locador_nome)}</h3>
               <p className="aviso">É assim que o proprietário vê a área dele. Somente leitura: aqui você NÃO edita, NÃO cria e NÃO altera nada. Esta visualização foi registrada na auditoria.</p>
               {previewLocadorCarregando && <p className="carregando">Carregando a visão do proprietário…</p>}
@@ -4486,6 +4509,15 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
             <label>Valor da caução (R$ — 0 se não tiver) <input type="number" min={0} step="0.01" value={novoContrato.caucao_valor || ''} onChange={(e) => setNovoContrato({ ...novoContrato, caucao_valor: Number(e.target.value) || 0 })} /></label>
             <label>Taxa de administração (%) <input type="number" min={0} max={100} step={1} value={novoContrato.taxa_admin_pct} onChange={(e) => setNovoContrato({ ...novoContrato, taxa_admin_pct: Number(e.target.value) || 0 })} /></label>
             <label>Taxa a partir do aluguel nº <input type="number" min={1} step={1} value={novoContrato.taxa_a_partir_do_aluguel} onChange={(e) => setNovoContrato({ ...novoContrato, taxa_a_partir_do_aluguel: Number(e.target.value) || 2 })} /></label>
+            <label>Competência do condomínio
+              <select value={novoContrato.condominio_metodo} onChange={(e) => setNovoContrato({ ...novoContrato, condominio_metodo: e.target.value as MetodoCondominio })}>
+                {Object.entries(ROTULO_METODO_CONDOMINIO).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+              </select>
+            </label>
+            <label>Defasagem da competência (meses)
+              <input type="number" min={0} max={3} step={1} value={novoContrato.condominio_defasagem_meses} onChange={(e) => setNovoContrato({ ...novoContrato, condominio_defasagem_meses: Math.min(3, Math.max(0, Number(e.target.value) || 0)) })} />
+              <small className="muted">1 = boleto que vence em janeiro é competência de dezembro.</small>
+            </label>
             <label className="check"><input type="checkbox" checked={novoContrato.lembretes_ativos} onChange={(e) => setNovoContrato({ ...novoContrato, lembretes_ativos: e.target.checked })} /> Enviar lembretes de vencimento por e-mail para a inquilina (quando o envio automático estiver ligado)</label>
             <label>Observação <textarea rows={2} placeholder="Detalhes do contrato (opcional)" value={novoContrato.observacao} onChange={(e) => setNovoContrato({ ...novoContrato, observacao: e.target.value })} /></label>
             <div className="form-actions">
@@ -4927,17 +4959,16 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
-      {aba === 'Documentos & Relatórios' && <DocumentosFinanceiros />}
+      {aba === 'Documentos & Relatórios' && <Suspense fallback={<p className="carregando">Carregando documentos…</p>}><DocumentosFinanceiros /></Suspense>}
 
-      {aba === 'Boletos & Pix' && (
+      {aba === 'Pix direto' && (
         <section>
-          <div className="page-head"><h2 className="page-title">Boletos & Pix</h2><div className="add-actions">
+          <div className="page-head"><h2 className="page-title">Pix direto</h2><div className="add-actions">
             <button className="btn-add" onClick={() => irParaFormulario('form-pix')}>+ Novo Pix</button>
             <button className="btn-add btn-add-sec" onClick={() => irParaFormulario('form-conta-recebimento')}>+ Nova conta de recebimento</button>
           </div></div>
-          <p className="muted">O Pix é de verdade: o dinheiro vai direto para a conta da chave cadastrada. O boleto é simulado — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
+          <p className="muted">O Pix vai direto para a conta da chave cadastrada, em nome do proprietário. Não há boleto bancário neste sistema.</p>
           <Tabela linhas={boletos} colunas={['id', 'beneficiario', 'valor', 'vencimento', 'tipo_chave_pix', 'status']} vazio="Nenhum Pix gerado ainda." />
-          <p className="aviso">Boleto bancário: SIMULADO — sem convênio, não compensa em banco. Pague só pelo Pix.</p>
           <h3 id="form-pix">Gerar Pix (cola e QR Code)</h3>
           <form onSubmit={gerarPix} className="form-narrow form-premium">
             <label>Cobrança (opcional — preenche o valor)
@@ -5033,7 +5064,8 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                           <p><span>Data do direcionamento</span><strong>{formatarData(c.data_direcionamento)}</strong></p>
                           <p><span>Protocolo externo</span><strong>{String(c.protocolo_externo ?? '—')}</strong></p>
                           <p><span>Abertura externa</span><strong>{formatarData(c.data_abertura_externa)}</strong></p>
-                          <p><span>Agendamento</span><strong>{formatarDataHora(c.data_agendamento)}</strong></p>
+                          <p><span>Janela de atendimento</span><strong>{formatarDataHora(c.data_agendamento)}{c.data_agendamento_fim ? ` até ${formatarDataHora(c.data_agendamento_fim)}` : ''}</strong></p>
+                          <p><span>Prestador</span><strong>{[c.prestador_nome, c.prestador_identificacao].filter(Boolean).join(' • ') || '—'}</strong></p>
                           <p><span>Contato responsável</span><strong>{String(c.contato_responsavel ?? '—')}</strong></p>
                           <p><span>Registrado em</span><strong>{formatarData(c.data_registro ?? c.created_at)}</strong></p>
                         </div>
@@ -5074,7 +5106,10 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
                               <label>Data do próximo passo <input type="date" value={acompForm.data_proximo_passo} onChange={(e) => setAcompForm({ ...acompForm, data_proximo_passo: e.target.value })} /></label>
                               <label>Número do protocolo externo <input value={acompForm.protocolo_externo} onChange={(e) => setAcompForm({ ...acompForm, protocolo_externo: e.target.value })} placeholder="Ex.: protocolo da Porto" /></label>
                               <label>Data de abertura do chamado externo <input type="date" value={acompForm.data_abertura_externa} onChange={(e) => setAcompForm({ ...acompForm, data_abertura_externa: e.target.value })} /></label>
-                              <label>Data e hora do agendamento <input type="datetime-local" value={acompForm.data_agendamento} onChange={(e) => setAcompForm({ ...acompForm, data_agendamento: e.target.value })} /></label>
+                              <label>Início da janela <input type="datetime-local" value={acompForm.data_agendamento} onChange={(e) => setAcompForm({ ...acompForm, data_agendamento: e.target.value })} /></label>
+                              <label>Fim da janela <input type="datetime-local" value={acompForm.data_agendamento_fim} onChange={(e) => setAcompForm({ ...acompForm, data_agendamento_fim: e.target.value })} /></label>
+                              <label>Nome do prestador <input value={acompForm.prestador_nome} onChange={(e) => setAcompForm({ ...acompForm, prestador_nome: e.target.value })} placeholder="Ex.: técnico da Porto" /></label>
+                              <label>Identificação do prestador <input value={acompForm.prestador_identificacao} onChange={(e) => setAcompForm({ ...acompForm, prestador_identificacao: e.target.value })} placeholder="Ex.: 4100" /></label>
                               <label>Responsável / contato <input value={acompForm.contato_responsavel} onChange={(e) => setAcompForm({ ...acompForm, contato_responsavel: e.target.value })} placeholder="Nome, empresa ou telefone" /></label>
                               <label>Data/hora da anotação (opcional) <input type="datetime-local" value={atualizacaoData} onChange={(e) => setAtualizacaoData(e.target.value)} /></label>
                               <div className="acao-linha">
@@ -5134,7 +5169,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
-      {aba === 'Notificações' && <Notificacoes />}
+      {aba === 'Notificações' && <Suspense fallback={<p className="carregando">Carregando…</p>}><Notificacoes /></Suspense>}
 
       {aba === 'Demandas' && (
         <section>
@@ -5459,7 +5494,7 @@ export default function Admin({ perfil, onSair }: { perfil: Profile; onSair: () 
         </section>
       )}
 
-      {aba === 'Seguros' && <Seguros />}
+      {aba === 'Seguros' && <Suspense fallback={<p className="carregando">Carregando…</p>}><Seguros /></Suspense>}
       </>
       )}
     </main>

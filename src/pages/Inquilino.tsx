@@ -109,7 +109,7 @@ export default function Inquilino({ perfil, onSair }: { perfil: Profile; onSair:
             </div>
           ))}
           {cobrancas.length === 0 && <p className="muted">Nenhuma cobrança.</p>}
-          <p className="aviso">Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+          <p className="aviso">Pagamento somente por Pix direto ao proprietário. Não há boleto bancário nesta cobrança.</p>
         </section>
         <section>
           <h3>Meus chamados</h3>

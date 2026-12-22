@@ -102,7 +102,7 @@ export default function Portal() {
                   <code>{String(b.pix_copia_cola)}</code>
                   <p><button onClick={() => mostrarQr(b)}>Mostrar QR Code</button></p>
                   {qr[b.id as number] && <img className="qr-img" src={qr[b.id as number]} alt="QR Code Pix" />}
-                  <p className="aviso">Boleto bancário: simulado — não compensa em banco. Pague só pelo Pix.</p>
+                  <p className="aviso">Pagamento somente por Pix direto ao proprietário. Não há boleto bancário nesta cobrança.</p>
                 </div>
               ))}
             </div>
