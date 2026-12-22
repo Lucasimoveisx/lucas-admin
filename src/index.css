@@ -1216,3 +1216,36 @@ input[type="checkbox"] { accent-color: var(--cyan-strong); }
   .agenda-evento-data { white-space: normal; }
   .cobranca-valor { white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* Correção do print no celular 21/12/2026: cabeçalho não invade a barra
+   do iPhone, navegação cabe sem cortar e tabela vira cartão legível. */
+.app-header { padding-top: env(safe-area-inset-top); }
+@media (max-width: 767px) {
+  .header-inner { padding: 8px 12px 10px; gap: 8px; }
+  .app-title { font-size: 17px; line-height: 1.15; white-space: normal; min-width: 0; flex: 1 1 180px; }
+  .app-title::before { width: 8px; height: 8px; margin-right: 6px; }
+  .header-actions { flex: none; gap: 6px; }
+  .header-actions .btn, .header-actions button { min-height: 40px; padding: 8px 12px; font-size: 14px; }
+  .busca-global input { min-height: 44px; padding: 10px 14px; font-size: 16px; }
+  .app-nav, .app-nav-sec { width: 100%; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .app-nav .tab, .app-nav-sec .tab { flex: 0 0 auto; min-height: 38px; padding: 8px 10px; font-size: 13.5px; white-space: nowrap; }
+  .container { padding: 14px 10px 40px; }
+  .container > section, .card { padding: 14px; border-radius: 16px; }
+  .table-wrap { overflow: visible; border: 0; background: transparent; }
+  .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+  .table-wrap thead { display: none; }
+  .table-wrap tr { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-left: 4px solid var(--cyan); border-radius: 14px; background: var(--surface); box-shadow: 0 4px 14px rgba(7,42,54,.05); }
+  .table-wrap td { padding: 5px 0; border: 0; overflow-wrap: anywhere; line-height: 1.45; }
+  .table-wrap td:first-child { font-weight: 800; color: var(--text); }
+  .table-wrap td .acao-linha { margin-top: 8px; }
+  .table-wrap td .acao-linha > button { flex: 1 1 130px; min-height: 44px; }
+}
+@media print {
+  .app-header { padding-top: 0; }
+  .table-wrap { overflow: visible; }
+  .table-wrap table { display: table; }
+  .table-wrap thead { display: table-header-group; }
+  .table-wrap tbody { display: table-row-group; }
+  .table-wrap tr { display: table-row; margin: 0; padding: 0; border: 0; box-shadow: none; }
+  .table-wrap td { display: table-cell; width: auto; padding: 6px; }
+}
