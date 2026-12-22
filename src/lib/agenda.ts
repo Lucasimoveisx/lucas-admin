@@ -382,7 +382,10 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
         // Vencimento do condomínio perante o condomínio (proprietário).
         // A inquilina reembolsa a parte ordinária junto do aluguel.
         const vencimentoCondominio = `${mes}-${String(diaCondominio).padStart(2, '0')}`
-        if (!primeiroMesParcial && Number(imovelRow?.condominio ?? 0) > 0 && dentro(vencimentoCondominio, inicio, fim)) {
+        const defasagemCondominio = Math.min(3, Math.max(0, Number(contrato.condominio_defasagem_meses ?? 0)))
+        const competenciaCondominio = somarMeses(`${mes}-01`, -defasagemCondominio).slice(0, 7)
+        const competenciaDentroDoContrato = !inicioContrato || competenciaCondominio >= inicioContrato.slice(0, 7)
+        if (competenciaDentroDoContrato && Number(imovelRow?.condominio ?? 0) > 0 && dentro(vencimentoCondominio, inicio, fim)) {
           eventos.push({
             ...base,
             id: `ciclo-${cid}-${mes}-condominio`,
@@ -390,7 +393,7 @@ export function gerarEventosAutomaticos(dados: DadosAgenda, inicio: string, fim:
             titulo: `Conferir boleto do condomínio — ${imovel}`,
             categoria: 'demonstrativo',
             prioridade: 'media',
-            detalhes: `${imovel} • condomínio vence dia ${diaCondominio} • responsável perante o condomínio: proprietário • reembolso da inquilina junto do aluguel dia ${diaVenc}`,
+            detalhes: `${imovel} • competência ${nomeMesCompetencia(competenciaCondominio)} • condomínio vence dia ${diaCondominio} • responsável perante o condomínio: proprietário • reembolso da inquilina junto do aluguel dia ${diaVenc}`,
             passos: [
               'Confira se o boleto do condomínio foi pago pelo proprietário.',
               'Guarde o demonstrativo para compor a cobrança/reembolso da inquilina.',
